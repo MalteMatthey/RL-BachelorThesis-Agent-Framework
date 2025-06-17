@@ -1,0 +1,211 @@
+import os
+from typing import Union, Optional
+from pathlib import Path
+from dotenv import load_dotenv
+
+# Load .env file from one directory above this script
+dotenv_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), ".env")
+load_dotenv(dotenv_path)
+
+from b2sdk.v2 import B2Api, InMemoryAccountInfo
+from b2sdk.v2.exception import FileNotPresent, NonExistentBucket
+
+class B2Handler:
+    """
+    Backblaze B2 handler that connects to a bucket
+    and provides methods to download and upload files.
+    """
+
+    def __init__(
+        self,
+        key_id: Optional[str] = None,
+        app_key: Optional[str] = None,
+        bucket_name: Optional[str] = None
+    ):
+        # Load credentials and bucket name from parameters or environment
+        self.key_id = key_id or os.getenv("B2_KEY_ID")
+        self.app_key = app_key or os.getenv("B2_APPLICATION_KEY")
+        self.bucket_name = bucket_name or os.getenv("B2_BUCKET_NAME")
+
+        if not all([self.key_id, self.app_key, self.bucket_name]):
+            raise ValueError(
+                "Environment variables B2_KEY_ID, B2_APPLICATION_KEY, and B2_BUCKET_NAME must be set."
+            )
+
+        # Initialize B2 API and authorize account
+        account_info = InMemoryAccountInfo()
+        self.api = B2Api(account_info)
+        self.api.authorize_account("production", self.key_id, self.app_key)
+
+        # Retrieve the specified bucket
+        try:
+            self.bucket = self.api.get_bucket_by_name(self.bucket_name)
+            print(f"[B2Handler] Connected to bucket: {self.bucket_name}")
+        except NonExistentBucket:
+            raise ValueError(f"Bucket '{self.bucket_name}' does not exist")
+
+    def download_file(self, file_name: str, dest_path: Union[str, Path]) -> None:
+        """
+        Download a file from the B2 bucket and save it to a local path.
+        
+        Parameters:
+        - file_name: the name of the file in the B2 bucket
+        - dest_path: local filesystem path where the file will be saved
+        """
+        try:
+            download_version = self.bucket.download_file_by_name(file_name)
+            with open(dest_path, "wb") as local_file:
+                download_version.save(local_file)
+            print(f"[B2Handler] Successfully downloaded '{file_name}' to '{dest_path}'")
+        except FileNotPresent:
+            print(f"[B2Handler] File not found in bucket: {file_name}")
+        except Exception as e:
+            print(f"[B2Handler] Error downloading '{file_name}': {e}")
+
+    def upload_file(self, local_path: Union[str, Path], file_name: Optional[str] = None) -> None:
+        """
+        Upload a file from local filesystem to the B2 bucket.
+        
+        Parameters:
+        - local_path: local filesystem path of the file to upload
+        - file_name: name to give the file in the B2 bucket (defaults to the local filename)
+        """
+        local_path = Path(local_path)
+        
+        if not local_path.exists():
+            print(f"[B2Handler] Local file does not exist: {local_path}")
+            return
+        
+        # Use the local filename if no remote filename is specified
+        remote_file_name = file_name or local_path.name
+        try:
+            # Use upload_bytes method which is more reliable
+            with open(local_path, "rb") as local_file:
+                file_contents = local_file.read()
+                self.bucket.upload_bytes(
+                    file_contents,
+                    remote_file_name,
+                    content_type=None  # Let B2 auto-detect content type
+                )
+            print(f"[B2Handler] Successfully uploaded '{local_path}' as '{remote_file_name}'")
+        except Exception as e:
+            print(f"[B2Handler] Error uploading '{local_path}': {e}")
+
+    def upload_folder(self, local_folder: Union[str, Path], remote_folder_prefix: str = "") -> None:
+        """
+        Upload an entire folder to B2 bucket, maintaining folder structure.
+        
+        Parameters:
+        - local_folder: local filesystem path of the folder to upload
+        - remote_folder_prefix: prefix to add to all files in B2 (e.g., "data/" or "household_2_001/")
+        """
+        local_folder = Path(local_folder)
+        
+        if not local_folder.exists() or not local_folder.is_dir():
+            print(f"[B2Handler] Local folder does not exist or is not a directory: {local_folder}")
+            return
+        
+        print(f"[B2Handler] Starting folder upload: {local_folder} -> {remote_folder_prefix}")
+        
+        uploaded_count = 0
+        try:
+            # Upload all files in the folder recursively
+            for file_path in local_folder.rglob("*"):
+                if file_path.is_file():
+                    # Create relative path for B2 (maintains folder structure)
+                    relative_path = file_path.relative_to(local_folder)
+                      # Construct B2 file name with folder prefix
+                    b2_file_name = remote_folder_prefix + str(relative_path).replace("\\", "/")
+                    
+                    print(f"[B2Handler] Uploading {file_path.name} -> {b2_file_name}")
+                    
+                    # Use upload_bytes method which is more reliable
+                    with open(file_path, "rb") as local_file:
+                        file_contents = local_file.read()
+                        self.bucket.upload_bytes(
+                            file_contents,
+                            b2_file_name,
+                            content_type=None  # Let B2 auto-detect content type
+                        )
+                    uploaded_count += 1
+            
+            print(f"[B2Handler] Successfully uploaded {uploaded_count} files from folder {local_folder}")
+            
+        except Exception as e:
+            print(f"[B2Handler] Error uploading folder {local_folder}: {e}")
+
+    def list_files(self, folder_prefix: str = "") -> list:
+        """
+        List files in B2 bucket with optional folder prefix.
+        
+        Parameters:
+        - folder_prefix: prefix to filter files by (e.g., "household_2_001/")
+        
+        Returns:
+        - List of file names in the bucket matching the prefix
+        """
+        try:
+            file_versions = self.bucket.ls(folder_to_list=folder_prefix, recursive=True)
+            file_names = [file_version.file_name for file_version, _ in file_versions]
+            print(f"[B2Handler] Found {len(file_names)} files with prefix '{folder_prefix}'")
+            return file_names
+        except Exception as e:
+            print(f"[B2Handler] Error listing files with prefix '{folder_prefix}': {e}")
+            return []
+    
+    def download_folder(self, remote_folder_prefix: str, local_folder: Union[str, Path]) -> None:
+        """
+        Download an entire folder from B2 bucket to local filesystem, maintaining folder structure.
+        
+        Parameters:
+        - remote_folder_prefix: prefix of the folder in B2 (e.g., "household_2_001/")
+        - local_folder: local filesystem path where the folder will be downloaded
+        """
+        local_folder = Path(local_folder)
+        
+        # Create local folder if it doesn't exist
+        local_folder.mkdir(parents=True, exist_ok=True)
+        
+        print(f"[B2Handler] Starting folder download: {remote_folder_prefix} -> {local_folder}")
+        
+        try:
+            # List all files with the folder prefix
+            file_versions = self.bucket.ls(folder_to_list=remote_folder_prefix, recursive=True)
+            file_names = [file_version.file_name for file_version, _ in file_versions]
+            
+            if not file_names:
+                print(f"[B2Handler] No files found with prefix '{remote_folder_prefix}'")
+                return
+            
+            downloaded_count = 0
+            for file_name in file_names:
+                # Skip if it's just a folder marker (ends with /)
+                if file_name.endswith('/'):
+                    continue
+                
+                # Create local file path maintaining folder structure
+                # Remove the remote folder prefix to get relative path
+                relative_path = file_name
+                if file_name.startswith(remote_folder_prefix):
+                    relative_path = file_name[len(remote_folder_prefix):]
+                
+                local_file_path = local_folder / relative_path.replace('/', os.sep)
+                
+                # Create parent directories if they don't exist
+                local_file_path.parent.mkdir(parents=True, exist_ok=True)
+                
+                print(f"[B2Handler] Downloading {file_name} -> {local_file_path}")
+                
+                # Download the file
+                try:
+                    download_version = self.bucket.download_file_by_name(file_name)
+                    with open(local_file_path, "wb") as local_file:
+                        download_version.save(local_file)
+                    downloaded_count += 1
+                except Exception as e:
+                    print(f"[B2Handler] Error downloading '{file_name}': {e}")
+            
+            print(f"[B2Handler] Successfully downloaded {downloaded_count} files to folder {local_folder}")
+            
+        except Exception as e:
+            print(f"[B2Handler] Error downloading folder '{remote_folder_prefix}': {e}")
