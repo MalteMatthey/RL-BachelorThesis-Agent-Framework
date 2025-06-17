@@ -30,7 +30,7 @@ class FeaturePipeline:
             params = step.get('params', {})
             
             if transformer_name not in self.TRANSFORMER_MAPPING:
-                raise ValueError(f"Unknown transformer: {transformer_name}")            
+                raise ValueError(f"Unknown transformer: {transformer_name}")
             
             # Create an instance of the correct transformer
             transformer = self.TRANSFORMER_MAPPING[transformer_name](

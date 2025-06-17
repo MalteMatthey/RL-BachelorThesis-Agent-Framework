@@ -16,26 +16,22 @@ DATA_FOLDER_NAME = "estonia2023_household_id_2_001"
 
 def load_parquet_from_folder(folder_path: Path) -> Optional[pd.DataFrame]:
     """
-    Load parquet file(s) from a folder and return as DataFrame.
-    
+    Load 'household_data.parquet' from a folder and return as DataFrame.
+
     Parameters:
-    - folder_path: Path to the folder containing parquet files
-    
+    - folder_path: Path to the folder containing 'household_data.parquet'
+
     Returns:
-    - DataFrame with the loaded data, or None if no parquet files found
+    - DataFrame with the loaded data, or None if the file is not found
     """
-    parquet_files = list(folder_path.glob("*.parquet"))
-    
-    if not parquet_files:
-        print(f"No parquet files found in {folder_path}")
+    parquet_file = folder_path / "household_data.parquet"
+
+    if not parquet_file.exists():
+        print(f"'household_data.parquet' not found in {folder_path}")
         return None
-    
-    # Only load the first parquet file found
-    if len(parquet_files) > 1:
-        print(f"Multiple parquet files found in {folder_path}, loading the first one: {parquet_files[0]}")
-    else:
-        print(f"Loading parquet file: {parquet_files[0]}")
-    return pd.read_parquet(parquet_files[0])
+
+    print(f"Loading parquet file: {parquet_file}")
+    return pd.read_parquet(parquet_file)
 
 def ensure_data_folder_exists(data_folder_name: str) -> Path:
     """

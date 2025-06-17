@@ -55,31 +55,59 @@ class AggregationFeatures(BaseTransformer):
 
     def _find_matching_columns(self, df: pd.DataFrame, base_feature: str) -> list:
         """Finds and sorts all columns matching the base feature pattern using regex."""
-        # This regex replaces the hour number (e.g., _h01) with a general pattern (_h\d+)
-        # to find all columns of the same family.
-        pattern_str = re.sub(r'_h\d+', r'_h\\d+', re.escape(base_feature))
         
-        matching_columns = df.filter(regex=f"^{pattern_str}$").columns.tolist()
+        if base_feature.startswith("obs_"):
+            # Assumes obs_myfeature corresponds to forecast_hXX_myfeature
+            attribute_name = base_feature[4:] # Get "myfeature" from "obs_myfeature"
+            escaped_attribute = re.escape(attribute_name)
+            # Regex to match obs_myfeature OR forecast_hDD_myfeature
+            pattern_str = f"^(obs_{escaped_attribute}|forecast_h\\d+_{escaped_attribute})$"
+        else:
+            # Original logic for base_features like "forecast_h01_myfeature" or "price_h00_myfeature"
+            # This assumes base_feature contains an _hXX component to be generalized
+            pattern_str = re.sub(r'_h\d+', r'_h\\d+', re.escape(base_feature))
+            pattern_str = f"^{pattern_str}$" # Ensure it matches the whole column name
+
+        matching_columns = df.filter(regex=pattern_str).columns.tolist()
+        
+        # Sort, ensuring obs_ comes before forecast_h01_, etc.
+        # _extract_hour_number already handles obs_ as 0.0
         matching_columns.sort(key=lambda col: self._extract_hour_number(col))
         return matching_columns
-
-    def _extract_hour_number(self, column_name) -> float:
+    
+    def _extract_hour_number(self, column_name: str) -> float:
         """
-        Extracts the hour number from a column name, returning it as a float.
-        Handles non-string inputs (like np.nan) gracefully.
+        Extracts the effective hour number from a column name.
+        'obs_' prefixed columns are treated as hour 0.
+        '_hXX' patterns are extracted as XX.
+        Returns np.nan for invalid inputs or non-matching patterns.
         """
-        # 1. Handle non-string inputs, which occur for rows with all NaNs.
         if not isinstance(column_name, str):
             return np.nan
-
-        # 2. Use regex to find the hour number if the input is a valid string.
+        if column_name.startswith('obs_'):
+            return 0.0
         match = re.search(r'_h(\d+)', column_name)
         if match:
-            # 3. Return the hour number as a float for dtype consistency.
             return float(match.group(1))
-        
-        # 4. Return np.nan if the column name doesn't match the pattern.
         return np.nan
+
+    def _get_relative_column_index(self, column_name_to_find: str, column_list: list) -> float:
+        """
+        Gets the 0-indexed position of a column name within a list of columns.
+
+        Args:
+            column_name_to_find: The column name whose index is sought.
+            column_list: The list of column names to search within.
+
+        Returns:
+            The 0-indexed position as a float, or np.nan if not found or input is invalid.
+        """
+        if not isinstance(column_name_to_find, str):  # Handles NaN from idxmax/idxmin
+            return np.nan
+        try:
+            return float(column_list.index(column_name_to_find))
+        except ValueError:  # column_name_to_find is not in column_list
+            return np.nan
 
     def _create_aggregation_feature(self, df: pd.DataFrame, base_feature: str, matching_columns: list, agg_func: str, window: int):
         """Creates a single aggregation feature and adds it to the DataFrame."""
@@ -101,11 +129,11 @@ class AggregationFeatures(BaseTransformer):
                 df[feature_name] = df[relevant_columns].min(axis=1)
             elif agg_func == 'hours_to_max':
                 max_cols = df[relevant_columns].idxmax(axis=1)
-                df[feature_name] = max_cols.apply(self._extract_hour_number)
+                df[feature_name] = max_cols.apply(lambda col: self._get_relative_column_index(col, relevant_columns))
                 df.loc[df[relevant_columns].isnull().all(axis=1), feature_name] = np.nan
             elif agg_func == 'hours_to_min':
                 min_cols = df[relevant_columns].idxmin(axis=1)
-                df[feature_name] = min_cols.apply(self._extract_hour_number)
+                df[feature_name] = min_cols.apply(lambda col: self._get_relative_column_index(col, relevant_columns))
                 df.loc[df[relevant_columns].isnull().all(axis=1), feature_name] = np.nan
             else:
                 print(f"Warning: Unknown aggregation function '{agg_func}'. Skipping.")

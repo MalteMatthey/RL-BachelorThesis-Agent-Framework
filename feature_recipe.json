@@ -31,6 +31,7 @@
             "//": "Step 4: Create set of weather forecast and day-ahead prices aggregation features.",
             "//": "Starting at the defined hour (hxx) and aggregating over the defined forecast windows.",
             "//": "Available aggregation functions: sum, mean, max, min, hours_to_max, hours_to_min.",
+            "//": "For hour h00 for forecast features, define the obs_* as the base feature. This will aggregate the forecasts for the time of the observation.",
             "//": "Feature will be named '<base_feature>_lookahead_<agg_func>_<window>h' - can be used in lag features.",
             "name": "AggregationFeatures",
             "params": {
@@ -53,6 +54,13 @@
                         }
                     },
                     "forecast_h01_solarradiation": {
+                        "aggregations": {
+                            "sum": {
+                                "windows": [6]
+                            }
+                        }
+                    },
+                    "obs_solarradiation": {
                         "aggregations": {
                             "sum": {
                                 "windows": [6, 12, 24]
@@ -81,7 +89,20 @@
             "//": "Step 5: Create set of lag features.",
             "name": "LagFeatures",
             "params": {
-                
+                "features": {
+                    "pv_generation_kwh": {
+                        "lags": [1, 2, 3, 4, 5, 6, 12, 24]
+                    },
+                    "load_consumption_kwh": {
+                        "lags": [0.25, 2, 3, 4, 5, 6, 12, 24]
+                    },
+                    "price_h00_calculated_price_eur_mwh": {
+                        "lags": [1, 2, 3, 4, 5, 6]
+                    },
+                    "forecast_h01_solarradiation": {
+                        "lags": [1, 2, 3, 4, 5, 6]
+                    }
+                }
             }
         },
         {
