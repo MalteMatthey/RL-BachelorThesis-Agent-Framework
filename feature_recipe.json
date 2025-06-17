@@ -31,20 +31,48 @@
             "//": "Step 4: Create set of weather forecast and day-ahead prices aggregation features.",
             "//": "Starting at the defined hour (hxx) and aggregating over the defined forecast windows.",
             "//": "Available aggregation functions: sum, mean, max, min, hours_to_max, hours_to_min.",
+            "//": "Feature will be named '<base_feature>_lookahead_<agg_func>_<window>h' - can be used in lag features.",
             "name": "AggregationFeatures",
             "params": {
                 "features": {
                     "price_h00_calculated_price_eur_mwh": {
-                        "aggregation": ["hours_to_min", "mean"],
-                        "windows": [6, 12, 24]
+                        "aggregations": {
+                            "hours_to_min": {
+                                "windows": [6, 12, 24, 48]
+                            },
+                            "mean": {
+                                "windows": [3, 6, 12]
+                            }
+                        }
                     },
                     "price_h00_calculated_feed_in_eur_mwh": {
-                        "aggregation": ["hours_to_max"],
-                        "windows": [6, 12, 24]
+                        "aggregations": {
+                            "hours_to_max": {
+                                "windows": [6, 12, 24]
+                            }
+                        }
                     },
                     "forecast_h01_solarradiation": {
-                        "aggregation": ["sum", "mean", "max", "min", "hours_to_max", "hours_to_min"],
-                        "windows": [6, 12, 24]
+                        "aggregations": {
+                            "sum": {
+                                "windows": [6, 12, 24]
+                            },
+                            "mean": {
+                                "windows": [3, 6, 12, 24]
+                            },
+                            "max": {
+                                "windows": [6, 12]
+                            },
+                            "min": {
+                                "windows": [6, 12]
+                            },
+                            "hours_to_max": {
+                                "windows": [12, 24, 48]
+                            },
+                            "hours_to_min": {
+                                "windows": [12, 24, 48]
+                            }
+                        }
                     }
                 }
             }
@@ -116,11 +144,11 @@
         "price_h00_price_eur_mwh",
         "price_h01_price_eur_mwh",
         "// ... and 33 more price_eur_mwh features up to h34 ...",
-        "price_h134_price_eur_mwh",
+        "price_h34_price_eur_mwh",
         "price_h00_calculated_price_eur_mwh",
         "price_h01_calculated_price_eur_mwh",
         "// ... and 33 more calculated_price_eur_mwh features up to h34 ...",
-        "price_h134_calculated_price_eur_mwh",
+        "price_h34_calculated_price_eur_mwh",
         "price_h00_calculated_feed_in_eur_mwh",
         "price_h01_calculated_feed_in_eur_mwh",
         "// ... and 33 more calculated_feed_in_eur_mwh features up to h34 ...",

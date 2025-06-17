@@ -10,10 +10,12 @@ class AggregationFeatures(BaseTransformer):
         print("Creating aggregation features...")
         
         features_config = self.params.get('features', {})
-        
         for base_feature, config in features_config.items():
-            aggregations = config.get('aggregation', [])
-            windows = config.get('windows', [])
+            if 'aggregations' in config:
+                aggregations_config = config.get('aggregations', {})
+            else:
+                print(f"Warning: Invalid configuration for '{base_feature}'. Skipping.")
+                continue
             
             # 1. Find all columns that match the general pattern
             all_matching_columns = self._find_matching_columns(df, base_feature)
@@ -37,7 +39,12 @@ class AggregationFeatures(BaseTransformer):
                 continue
 
             # 4. Create features using this correctly filtered list of columns
-            for agg_func in aggregations:
+            for agg_func, agg_config in aggregations_config.items():
+                windows = agg_config.get('windows', [])
+                if not windows:
+                    print(f"Warning: No windows defined for '{base_feature}' with '{agg_func}'. Skipping.")
+                    continue
+                    
                 print(f"  - Aggregating '{base_feature}' with '{agg_func}' for windows: {windows}")
                 for window in windows:
                     self._create_aggregation_feature(
