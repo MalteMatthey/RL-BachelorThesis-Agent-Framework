@@ -3,6 +3,7 @@ import sys
 import pandas as pd
 from pathlib import Path
 from typing import Optional
+import shutil
 
 # Add the project root to the path so we can import from utility
 project_root = Path(__file__).parent.parent
@@ -176,6 +177,19 @@ def main(data_folder_name: str = None, run_folder_name: str = None):
         # Load household configuration
         print("Loading household configuration...")
         household_config = load_household_config(data_folder_path)
+        
+        # Copy household config to run folder
+        print("Copying household configuration to run folder...")
+        project_root = Path(__file__).parent.parent
+        run_folder_path = project_root / "runs" / run_folder_name
+        run_folder_path.mkdir(parents=True, exist_ok=True)
+        
+        source_config_path = data_folder_path / "household_config.json"
+        dest_config_path = run_folder_path / "household_config.json"
+        
+        shutil.copy2(source_config_path, dest_config_path)
+        print(f"Household config copied to: {dest_config_path}")
+        
         # Initialize and run feature pipeline
         print("Running feature engineering pipeline...")
         pipeline = FeaturePipeline(config, household_config)

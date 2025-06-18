@@ -6,8 +6,11 @@ from pathlib import Path
 sys.path.append(str(Path(__file__).parent / "02_feature_engineering"))
 from feature_engineering import main as feature_engineering_main
 
+sys.path.append(str(Path(__file__).parent / "03_model_run"))
+from model_run import main as model_run_main
+
 # Constant defining the run folder name
-RUN_FOLDER_NAME = "run_recipe"
+RUN_FOLDER_NAME = "run_001_initial_minimal_dqn_test"
 
 def load_run_config(run_folder_name: str) -> dict:
     """
@@ -46,6 +49,18 @@ def run_feature_engineering(run_folder_name: str, data_folder_name: str):
     
     return result
 
+def run_model_run(run_folder_name: str):
+    """
+    Execute the model run with the specified run folder
+
+    Parameters:
+    - run_folder_name: Name of the run folder containing configurations
+    """
+    print(f"Starting model run with run folder: {run_folder_name}")
+
+    # Call the model run main function directly
+    model_run_main(run_folder_name=run_folder_name)
+
 def main():
     """
     Main orchestration function that:
@@ -71,7 +86,7 @@ def main():
         print("STARTING FEATURE ENGINEERING")
         print("="*50)
         
-        feature_result = run_feature_engineering(RUN_FOLDER_NAME, data_folder_name)
+        run_feature_engineering(RUN_FOLDER_NAME, data_folder_name)
         
         print("\n" + "="*50)
         print("FEATURE ENGINEERING COMPLETED")
@@ -81,8 +96,7 @@ def main():
         print("STARTING MODEL RUN")
         print("="*50)
         
-        # TODO: Execute model run (to be implemented later)
-        print("\nModel run step will be implemented in the future - pass feature_result to model run function")
+        run_model_run(RUN_FOLDER_NAME)
         
         print("\n" + "="*50)
         print("MODEL RUN COMPLETED")

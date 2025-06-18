@@ -1,3 +1,67 @@
 {
-  "todo": "define the model parameters for the recipe"
+  "run_name": "DQN_discrete_battery_control_v1",
+  "algorithm": {
+    "name": "DQN",
+    "params": {
+      "learning_rate": 0.001,
+      "gamma": 0.99,
+      "epsilon_start": 1.0,
+      "epsilon_end": 0.05,
+      "epsilon_decay": 0.995,
+      "target_update_frequency": 100,
+      "replay_buffer_size": 10000,
+      "batch_size": 64,
+      "double_dqn": true,
+      "dueling_dqn": false
+    }
+  },
+  "network": {
+    "_comment": "Defines the Q-network architecture. 'input_shape' will be determined at runtime from data.",
+    "layers": [
+      { "type": "Linear", "units": 256 },
+      { "type": "ReLU" },
+      { "type": "Linear", "units": 256 },
+      { "type": "ReLU" },
+      { "type": "Linear", "units": 128 },
+      { "type": "ReLU" }
+    ],
+    "output_activation": null
+  },
+  "environment": {
+    "action_space": {
+      "type": "discrete",
+      "_comment": "For 'discrete', maps indices 0, 1, 2... to these actions. For 'continuous', this would define bounds.",
+      "actions": ["charge", "idle", "discharge"]
+    },
+    "reward_config": {
+      "type": "cost_minimization",
+      "_comment": "reward = -cost, where cost is the electricity cost in EUR",
+      "cost_penalty_multiplier": 1.0,
+      "battery_degradation_cost_per_cycle": 0.0
+    },
+    "episode_config": {
+      "episode_length_hours": 168,
+      "_comment": "168 hours = 1 week episodes",
+      "random_start": true,
+      "allow_early_termination": false
+    }
+  },
+  "training": {
+    "num_episodes": 1000,
+    "max_steps_per_episode": 672,
+    "_comment": "672 steps = 168 hours * 4 (15min intervals)",
+    "log_frequency_episodes": 10,
+    "save_frequency_episodes": 50,
+    "validation_frequency_episodes": 100,
+    "early_stopping": {
+      "enabled": true,
+      "patience": 50,
+      "min_delta": 0.01
+    }
+  },
+  "evaluation": {
+    "num_episodes": 10,
+    "deterministic": true,
+    "render": false
+  }
 }
