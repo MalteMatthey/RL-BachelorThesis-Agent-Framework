@@ -88,9 +88,9 @@ class DataProcessor:
         Returns:
             Path to the created folder
         """
-        # Get the repository root (one level up from 01_data_ingestion)
+        # Get the repository root (one level up from 01_data_preperation)
         repo_root = Path(__file__).parent.parent
-        data_dir = repo_root / "data"
+        data_dir = repo_root / "raw_data"
         
         # Create data directory if it doesn't exist
         data_dir.mkdir(parents=True, exist_ok=True)

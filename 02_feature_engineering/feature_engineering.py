@@ -11,8 +11,9 @@ sys.path.append(str(project_root))
 from utility.b2_handler import B2Handler
 from pipeline import FeaturePipeline
 
-# Constant defining the folder name to look for
-DATA_FOLDER_NAME = "estonia2023_household_id_2_001"
+# Default constant defining the folder name to look for (can be overridden)
+DEFAULT_DATA_FOLDER_NAME = "estonia2023_household_id_2_001"
+DEFAULT_RUN_FOLDER_NAME = "run_recipe"
 
 def load_parquet_from_folder(folder_path: Path) -> Optional[pd.DataFrame]:
     """
@@ -45,7 +46,7 @@ def ensure_data_folder_exists(data_folder_name: str) -> Path:
     """
     # Define paths
     project_root = Path(__file__).parent.parent
-    data_dir = project_root / "data"
+    data_dir = project_root / "raw_data"
     local_folder_path = data_dir / data_folder_name
     
     # Check if folder exists and has parquet files
@@ -87,15 +88,26 @@ def ensure_data_folder_exists(data_folder_name: str) -> Path:
         print(f"Error downloading from B2 bucket: {e}")
         raise
 
-def load_config() -> dict:
+def load_config(run_folder_name: str = None) -> dict:
     """
-    Load the feature engineering configuration from feature_recipe.json
+    Load the feature engineering configuration from features.json
+    
+    Parameters:
+    - run_folder_name: Name of the run folder containing features.json. 
+                      If None, defaults to project root for backwards compatibility.
     
     Returns:
     - Configuration dictionary
     """
     project_root = Path(__file__).parent.parent
-    config_path = project_root / "feature_recipe.json"
+    
+    if run_folder_name:
+        # Load from run folder
+        config_path = project_root / "runs" / run_folder_name / "features.json"
+    else:
+        # Default behavior - load from project root
+        config_path = project_root / "features.json"
+    
     if not config_path.exists():
         raise FileNotFoundError(f"Configuration file not found: {config_path}")
     
@@ -123,19 +135,30 @@ def load_household_config(data_folder_path: Path) -> dict:
     
     return household_config
 
-def main():
+def main(data_folder_name: str = None, run_folder_name: str = None):
     """
     Main function that:
     1. Ensures the data folder exists (downloads from B2 if needed)
     2. Loads parquet file(s) into a DataFrame
     3. Runs the feature engineering pipeline
     4. Returns the processed DataFrame
+    
+    Parameters:
+    - data_folder_name: Name of the data folder to process. If None, uses default.
+    - run_folder_name: Name of the run folder containing configurations. If None, uses default.
     """
+    # Use defaults if not provided
+    if data_folder_name is None:
+        data_folder_name = DEFAULT_DATA_FOLDER_NAME
+    if run_folder_name is None:
+        run_folder_name = DEFAULT_RUN_FOLDER_NAME
+    
     try:
-        print(f"Starting feature engineering pipeline for folder: {DATA_FOLDER_NAME}")
+        print(f"Starting feature engineering pipeline for folder: {data_folder_name}")
+        print(f"Using run configuration from: {run_folder_name}")
         
         # Ensure data folder exists locally
-        data_folder_path = ensure_data_folder_exists(DATA_FOLDER_NAME)
+        data_folder_path = ensure_data_folder_exists(data_folder_name)
         
         # Load parquet file(s) into DataFrame
         print("Loading parquet data...")
@@ -148,12 +171,11 @@ def main():
         # print("DataFrame columns:", list(df.columns))
         # Load configuration
         print("Loading feature engineering configuration...")
-        config = load_config()
+        config = load_config(run_folder_name)
         
         # Load household configuration
         print("Loading household configuration...")
         household_config = load_household_config(data_folder_path)
-        
         # Initialize and run feature pipeline
         print("Running feature engineering pipeline...")
         pipeline = FeaturePipeline(config, household_config)
@@ -162,8 +184,10 @@ def main():
         print(f"Feature engineering completed. Final DataFrame shape: {processed_df.shape}")
         # print("Final DataFrame columns:", list(processed_df.columns))
 
-        # save to parquet file
-        output_file = data_folder_path / "processed_features.parquet"
+        # save to parquet file in the run folder
+        project_root = Path(__file__).parent.parent
+        run_folder_path = project_root / "runs" / run_folder_name
+        output_file = run_folder_path / "processed_features.parquet"
         print(f"Saving processed DataFrame to: {output_file}")
         processed_df.to_parquet(output_file, index=False, engine='pyarrow')
         print("Processed DataFrame saved successfully.")
