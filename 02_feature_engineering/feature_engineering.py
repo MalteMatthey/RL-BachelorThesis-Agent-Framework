@@ -1,6 +1,7 @@
 import json
 import sys
 import pandas as pd
+import shutil
 from pathlib import Path
 from typing import Optional
 
@@ -172,10 +173,21 @@ def main(data_folder_name: str = None, run_folder_name: str = None):
         # Load configuration
         print("Loading feature engineering configuration...")
         config = load_config(run_folder_name)
-        
         # Load household configuration
         print("Loading household configuration...")
         household_config = load_household_config(data_folder_path)
+        
+        # Copy household_config.json to run folder
+        print("Copying household configuration to run folder...")
+        project_root = Path(__file__).parent.parent
+        run_folder_path = project_root / "runs" / run_folder_name
+        run_folder_path.mkdir(parents=True, exist_ok=True)  # Ensure run folder exists
+        
+        source_config_path = data_folder_path / "household_config.json"
+        dest_config_path = run_folder_path / "household_config.json"
+        shutil.copy2(source_config_path, dest_config_path)
+        print(f"Household configuration copied to: {dest_config_path}")
+        
         # Initialize and run feature pipeline
         print("Running feature engineering pipeline...")
         pipeline = FeaturePipeline(config, household_config)
