@@ -6,3 +6,7 @@ python-dotenv>=0.19.0
 b2sdk>=2.9.2
 timezonefinder>=6.0.0
 scikit-learn>=1.0.0
+gymnasium
+stable-baselines3[extra]
+torch
+wandb

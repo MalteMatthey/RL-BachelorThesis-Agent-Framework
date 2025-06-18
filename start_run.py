@@ -6,8 +6,18 @@ from pathlib import Path
 sys.path.append(str(Path(__file__).parent / "02_feature_engineering"))
 from feature_engineering import main as feature_engineering_main
 
+# Add the model run directory to the path for clean imports
+sys.path.append(str(Path(__file__).parent / "03_model_run"))
+from model_run import main as model_run_main
+try:
+    from model_run_wandb import main as model_run_wandb_main
+    WANDB_AVAILABLE = True
+except ImportError:
+    WANDB_AVAILABLE = False
+    print("W&B not available, falling back to standard training")
+
 # Constant defining the run folder name
-RUN_FOLDER_NAME = "run_recipe"
+RUN_FOLDER_NAME = "run_001_initial_minimal_dqn_test"
 
 def load_run_config(run_folder_name: str) -> dict:
     """
@@ -46,12 +56,42 @@ def run_feature_engineering(run_folder_name: str, data_folder_name: str):
     
     return result
 
-def main():
+def run_model_training(run_folder_name: str, use_wandb: bool = True):
     """
-    Main orchestration function that:
-    1. Loads the run configuration
-    2. Executes feature engineering with the configured data folder
-    3. Prepares for model run (future implementation)
+    Execute the model training pipeline with optional W&B tracking.
+    
+    Parameters:
+    - run_folder_name: Name of the run folder containing configurations
+    - use_wandb: Whether to use Weights & Biases tracking
+    """
+    print(f"Starting model training with run folder: {run_folder_name}")
+    
+    # Get the full path to the run folder
+    project_root = Path(__file__).parent
+    run_folder_path = project_root / "runs" / run_folder_name
+    
+    # Check if model_params.json exists
+    model_params_path = run_folder_path / "model_params.json"
+    if not model_params_path.exists():
+        raise FileNotFoundError(f"Model parameters file not found: {model_params_path}")
+    
+    # Use W&B version if available and requested
+    if use_wandb and WANDB_AVAILABLE:
+        print("🚀 Using Weights & Biases for advanced tracking!")
+        result = model_run_wandb_main(str(run_folder_path), "model_params.json", use_wandb=True)
+    else:
+        if use_wandb:
+            print("⚠️  W&B requested but not available, using standard training")
+        result = model_run_main(str(run_folder_path), "model_params.json")
+    
+    return result
+
+def main(use_wandb: bool = True):
+    """
+    Main orchestration function with W&B support.
+    
+    Args:
+        use_wandb: Whether to use Weights & Biases for experiment tracking
     """
     try:
         print(f"Starting orchestrated run with folder: {RUN_FOLDER_NAME}")
@@ -72,26 +112,44 @@ def main():
         print("="*50)
         
         feature_result = run_feature_engineering(RUN_FOLDER_NAME, data_folder_name)
-        
         print("\n" + "="*50)
         print("FEATURE ENGINEERING COMPLETED")
         print("="*50)
 
         print("\n" + "="*50)
-        print("STARTING MODEL RUN")
+        print("STARTING MODEL RUN WITH ADVANCED TRACKING")
         print("="*50)
         
-        # TODO: Execute model run (to be implemented later)
-        print("\nModel run step will be implemented in the future - pass feature_result to model run function")
+        # Execute model run with W&B
+        model_result = run_model_training(RUN_FOLDER_NAME, use_wandb=use_wandb)
         
         print("\n" + "="*50)
         print("MODEL RUN COMPLETED")
         print("="*50)
+        
+        # Print final results
+        print(f"\nPipeline Results:")
+        print(f"  Feature Engineering: {'✓ Success' if feature_result else '✗ Failed'}")
+        print(f"  Model Training: {'✓ Success' if model_result and model_result.get('success', False) else '✗ Failed'}")
+        
+        if model_result and model_result.get('success', False):
+            print(f"  Model saved to: {model_result.get('model_path', 'Unknown')}")
+            print(f"  Training algorithm: {model_result.get('algorithm', 'Unknown')}")
+            print(f"  Total timesteps: {model_result.get('total_timesteps', 'Unknown'):,}")
+            
+            # Show W&B link if available
+            if model_result.get('wandb_url'):
+                print(f"  📊 W&B Dashboard: {model_result['wandb_url']}")
+        
+        return model_result
         
     except Exception as e:
         print(f"Error in orchestrated run: {e}")
         raise
 
 if __name__ == "__main__":
-    main()
+    # Check for command line arguments
+    use_wandb = "--no-wandb" not in sys.argv
+    
+    main(use_wandb=use_wandb)
     print("All pipeline steps completed successfully!")
