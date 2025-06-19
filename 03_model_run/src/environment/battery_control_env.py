@@ -378,7 +378,6 @@ class BatteryControlEnv(gym.Env):
             'feed_in_price': feed_in_price,
             'cost_eur': -reward,
         }
-        
         # Add action information based on action type
         if self.action_type == 'discrete':
             info['action_name'] = self.actions[action]
@@ -387,7 +386,8 @@ class BatteryControlEnv(gym.Env):
 
         if terminated:
             self.episode_stats['battery_cycles'] = self.battery.charge_cycles
-            info['episode_stats'] = self.episode_stats
+            # Create a copy of episode_stats to prevent reset() from affecting the callback
+            info['episode_stats'] = self.episode_stats.copy()
             logger.info(f"Episode completed. Total cost: {self.episode_stats['total_cost']:.4f} EUR, "
                        f"Total reward: {self.episode_stats['total_reward']:.4f}")
         
@@ -417,7 +417,7 @@ class BatteryControlEnv(gym.Env):
         
         # Reset battery
         self.battery.reset()
-        
+
         # Reset episode statistics
         self.episode_stats['total_cost'] = 0.0
         self.episode_stats['total_reward'] = 0.0
