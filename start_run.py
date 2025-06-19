@@ -8,37 +8,31 @@ from feature_engineering import main as feature_engineering_main
 
 # Add the model run directory to the path for clean imports
 sys.path.append(str(Path(__file__).parent / "03_model_run"))
-from model_run import main as model_run_main
-try:
-    from model_run_wandb import main as model_run_wandb_main
-    WANDB_AVAILABLE = True
-except ImportError:
-    WANDB_AVAILABLE = False
-    print("W&B not available, falling back to standard training")
+from model_run_wandb import main as model_run_wandb_main
 
 # Constant defining the default run folder name
 DEFAULT_RUN_FOLDER_NAME = "run_001_initial_minimal_dqn_test"
 
-def load_run_config(run_folder_name: str) -> dict:
+def load_model_params(run_folder_name: str) -> dict:
     """
-    Load the run configuration from run_config.json in the specified run folder
+    Load the model parameters from model_params.json in the specified run folder
     
     Parameters:
     - run_folder_name: Name of the run folder containing the configuration
     
     Returns:
-    - Run configuration dictionary
+    - Model parameters dictionary containing run configuration
     """
     project_root = Path(__file__).parent
-    run_config_path = project_root / "runs" / run_folder_name / "run_config.json"
+    model_params_path = project_root / "runs" / run_folder_name / "model_params.json"
     
-    if not run_config_path.exists():
-        raise FileNotFoundError(f"Run configuration file not found: {run_config_path}")
+    if not model_params_path.exists():
+        raise FileNotFoundError(f"Model parameters file not found: {model_params_path}")
     
-    with open(run_config_path, 'r') as f:
-        run_config = json.load(f)
+    with open(model_params_path, 'r') as f:
+        model_params = json.load(f)
     
-    return run_config
+    return model_params
 
 def run_feature_engineering(run_folder_name: str, data_folder_name: str):
     """
@@ -76,13 +70,12 @@ def run_model_training(run_folder_name: str, use_wandb: bool = True):
         raise FileNotFoundError(f"Model parameters file not found: {model_params_path}")
     
     # Use W&B version if available and requested
-    if use_wandb and WANDB_AVAILABLE:
+    if use_wandb:
         print("🚀 Using Weights & Biases for advanced tracking!")
         result = model_run_wandb_main(str(run_folder_path), "model_params.json", use_wandb=True)
     else:
-        if use_wandb:
-            print("⚠️  W&B requested but not available, using standard training")
-        result = model_run_main(str(run_folder_path), "model_params.json")
+        print("Using local model run without W&B tracking.")
+        result = model_run_wandb_main(str(run_folder_path), "model_params.json", use_wandb=False)
     
     return result
 
@@ -97,15 +90,16 @@ def main(use_wandb: bool = True, run_folder_name: str = DEFAULT_RUN_FOLDER_NAME)
     try:
         print(f"Starting orchestrated run with folder: {run_folder_name}")
         
-        # Load run configuration
-        print("Loading run configuration...")
-        run_config = load_run_config(run_folder_name)
+        # Load model parameters (which now includes run configuration)
+        print("Loading model parameters and run configuration...")
+        model_params = load_model_params(run_folder_name)
         
-        data_folder_name = run_config.get("data_folder_name")
+        data_folder_name = model_params.get("data_folder_name")
         if not data_folder_name:
-            raise ValueError("data_folder_name not found in run configuration")
+            raise ValueError("data_folder_name not found in model parameters")
         
-        print(f"Run description: {run_config.get('description', 'No description provided')}")
+        print(f"Run name: {model_params.get('run_name', 'No name provided')}")
+        print(f"Data folder: {data_folder_name}")
         
         # Execute feature engineering
         print("\n" + "="*50)
@@ -129,10 +123,6 @@ def main(use_wandb: bool = True, run_folder_name: str = DEFAULT_RUN_FOLDER_NAME)
         print("="*50)
         # Print final results
         print("\nPipeline Results:")
-        # Check if feature_result is a DataFrame (success) or None/error (failure)
-        feature_success = feature_result is not None and hasattr(feature_result, 'shape')
-        print(f"  Feature Engineering: {'✓ Success' if feature_success else '✗ Failed'}")
-        print(f"  Model Training: {'✓ Success' if model_result and model_result.get('success', False) else '✗ Failed'}")
         
         if model_result and model_result.get('success', False):
             print(f"  Model saved to: {model_result.get('model_path', 'Unknown')}")
@@ -152,6 +142,7 @@ def main(use_wandb: bool = True, run_folder_name: str = DEFAULT_RUN_FOLDER_NAME)
 if __name__ == "__main__":
     # Check for command line arguments
     use_wandb = "--no-wandb" not in sys.argv
+
     # Accept run folder name as an argument (first non-flag argument)
     run_folder_name = None
     for arg in sys.argv[1:]:
