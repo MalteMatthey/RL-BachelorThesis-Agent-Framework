@@ -161,7 +161,7 @@ def main(run_folder_name: str = None, config_file_name: str = "model_params.json
     else:
         run_path = config_path
 
-    print(f"=== Starting RL training with W&B tracking ===")
+    print("=== Starting RL training with W&B tracking ===")
     print(f"Run folder: {run_path}")
     print(f"Config file: {config_file_name}")
     
@@ -195,7 +195,7 @@ def main(run_folder_name: str = None, config_file_name: str = "model_params.json
                 "battery_capacity_kwh": household_config["battery_configuration"]["battery_capacity_kwh"],
                 "battery_max_power_kw": household_config["battery_configuration"]["battery_max_charge_power"],
                 "data_timesteps": len(data_source),
-                "observation_dim": len(data_source.get_feature_names()) + 1,  # +1 for battery SOC
+                "observation_dim": len(data_source.get_observation_feature_names()) + 1,  # +1 for battery SOC
                 "action_space_size": 3,
             }
             
@@ -211,7 +211,7 @@ def main(run_folder_name: str = None, config_file_name: str = "model_params.json
             # Log model architecture
             wandb.config.update({
                 "policy_net_arch": model_params.get("policy_kwargs", {}).get("net_arch", []),
-                "features": data_source.get_feature_names()
+                "features": data_source.get_observation_feature_names()
             })
         # 3. Create results directory and initialize environment
         print("3. Creating results directory and initializing environment...")
@@ -249,7 +249,7 @@ def main(run_folder_name: str = None, config_file_name: str = "model_params.json
         
         AlgorithmClass = ALGO_MAP[algo_name]
         
-        # --- Activation function mapping fix ---
+        # Activation function mapping
         policy_kwargs = model_params.get("policy_kwargs", {}).copy()
         if "activation_fn" in policy_kwargs and isinstance(policy_kwargs["activation_fn"], str):
             activation_map = {
@@ -266,7 +266,6 @@ def main(run_folder_name: str = None, config_file_name: str = "model_params.json
                 policy_kwargs["activation_fn"] = activation_map[act_str]
             else:
                 raise ValueError(f"Unknown activation function string: {policy_kwargs['activation_fn']}")
-        # --- End activation function mapping fix ---
 
         model = AlgorithmClass(
             env=env,

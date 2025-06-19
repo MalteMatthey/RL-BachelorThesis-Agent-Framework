@@ -20,13 +20,12 @@ class BatteryControlEnv(gym.Env):
     with the goal of minimizing electricity costs while considering PV generation,
     household load, and dynamic electricity prices.
     """
-    
+
     def __init__(
         self,
         data_source: DataSource,
         battery: Battery,
-        config: Dict[str, Any],
-        render_mode: Optional[str] = None
+        config: Dict[str, Any]
     ):
         """
         Initialize the battery control environment.
@@ -35,14 +34,12 @@ class BatteryControlEnv(gym.Env):
             data_source: DataSource instance providing time series data
             battery: Battery instance for simulation
             config: Environment configuration dictionary
-            render_mode: Optional render mode ("human" or "rgb_array")
         """
         super().__init__()
         
         self.data_source = data_source
         self.battery = battery
         self.config = config
-        self.render_mode = render_mode
         
         # Environment state
         self.current_step = 0
@@ -58,8 +55,8 @@ class BatteryControlEnv(gym.Env):
         else:
             raise NotImplementedError("Only discrete action space is currently supported")
         
-        # Observation space: all features from data + battery SOC
-        feature_names = data_source.get_feature_names()
+        # Observation space: observation features from data + battery SOC (excluding required_ features)
+        feature_names = data_source.get_observation_feature_names()
         obs_dim = len(feature_names) + 1  # +1 for battery SOC
         
         # Define observation bounds (we'll use reasonable ranges)
@@ -91,19 +88,19 @@ class BatteryControlEnv(gym.Env):
         logger.info(f"Environment initialized: {obs_dim}D observation space, "
                    f"{len(self.actions)} discrete actions, "
                    f"episode length: {self.episode_length} steps")
-    
+
     def _get_observation(self) -> np.ndarray:
         """
         Get current observation state.
         
         Returns:
-            Numpy array with current features + battery SOC
+            Numpy array with current observation features + battery SOC (excluding required_ features)
         """
         if self.current_step >= len(self.data_source):
             # Return last available observation if we're at the end
-            features = self.data_source.get_timestep_array(len(self.data_source) - 1)
+            features = self.data_source.get_observation_timestep_array(len(self.data_source) - 1)
         else:
-            features = self.data_source.get_timestep_array(self.current_step)
+            features = self.data_source.get_observation_timestep_array(self.current_step)
         
         # Add battery SOC as last feature
         battery_soc = self.battery.get_soc_percent()
@@ -209,8 +206,8 @@ class BatteryControlEnv(gym.Env):
             (charge, discharge, idle) for the current period t.
             
         3.  **Outcome & Reward (Time t):** The environment calculates the result of the agent's
-            action using the **ACTUAL** PV generation and load for the current period t.
-            The reward is based on the real financial cost or revenue from interacting
+            action using the **ACTUAL (non-lagged)** PV generation and load for the current 
+            period t. The reward is based on the real financial cost or revenue from interacting
             with the grid.
             
         **Why this approach:**
@@ -228,46 +225,47 @@ class BatteryControlEnv(gym.Env):
             Tuple of (observation, reward, terminated, truncated, info)
         """
         if self.current_step >= self.episode_length:
-            raise RuntimeError("Episode is already terminated")
+            raise RuntimeError("Episode is already terminated and should be reset.")
         
-        # Get prices for the current period (known in advance)
+        # 1. Get prices for the current period (t), which are known in advance.
         electricity_price, feed_in_price = self.data_source.get_price_data(self.current_step)
-        # Execute battery action for the current period
-        battery_power_kw, battery_energy_kwh = self._take_action(action)
+        
+        # 2. Execute the agent's chosen battery action for the current period (t).
+        battery_power_kw, _ = self._take_action(action)
 
-        # For a realistic simulation, use the same lagged PV/load data that the agent
-        # observed for decision-making to calculate the reward. This ensures consistency
-        # between what the agent knows and what it's rewarded for.
-        # The agent makes decisions based on lagged (t-1) information, and the reward
-        # reflects the outcome of that decision using the same information.
-        pv_kwh, load_kwh = self.data_source.get_pv_load_data(self.current_step)
+        # 3. Get the ACTUAL (ground truth) PV generation and load for the current period (t).
+        #    This is used to calculate the real outcome of the agent's action.
+        actual_pv_kwh, actual_load_kwh = self.data_source.get_ground_truth_pv_load(self.current_step)
 
-        # Convert energy (kWh) to power (kW) for the 15-min interval
-        pv_power_kw = pv_kwh / 0.25
-        load_power_kw = load_kwh / 0.25
+        # 4. Convert actual energy (kWh) to average power (kW) over the 15-minute interval.
+        pv_power_kw = actual_pv_kwh / 0.25
+        load_power_kw = actual_load_kwh / 0.25
 
-        # Calculate the net power from/to the grid
-        # This represents the grid interaction based on the lagged information
+        # 5. Calculate the actual net power from/to the grid based on the true outcome.
+        #    Grid Power = Household Load - PV Generation + Battery Power
+        #    (Positive grid power means import, negative means export)
         grid_power_kw = load_power_kw - pv_power_kw + battery_power_kw
 
-        # Calculate reward based on grid interaction and current prices
+        # 6. Calculate the reward based on this actual grid interaction and current prices.
         reward = self._calculate_reward(grid_power_kw, electricity_price, feed_in_price)
 
-        # Update step
+        # 7. Advance the simulation to the next timestep.
         self.current_step += 1
         
-        # Check if episode is done
+        # 8. Check if the episode has concluded.
         terminated = self.current_step >= self.episode_length
-        truncated = False  # We don't truncate episodes early
+        truncated = False  # We don't truncate episodes early.
         
-        # Get next observation (for the next decision)
+        # 9. Get the observation for the NEXT timestep (t+1).
+        #    This observation will contain lagged data from period t, preparing the agent
+        #    for its next decision.
         next_obs = self._get_observation()
         
-        # Prepare info dictionary
+        # 10. Prepare the info dictionary with data from the completed step.
         info = {
             'step': self.current_step,
-            'pv_generation_kwh': pv_kwh,
-            'load_consumption_kwh': load_kwh,
+            'pv_generation_kwh': actual_pv_kwh,      # Report the actual values used for reward
+            'load_consumption_kwh': actual_load_kwh, # Report the actual values used for reward
             'battery_power_kw': battery_power_kw,
             'battery_soc_percent': self.battery.get_soc_percent(),
             'grid_power_kw': grid_power_kw,
@@ -277,10 +275,9 @@ class BatteryControlEnv(gym.Env):
             'action_name': self.actions[action]
         }
 
-        # Add episode statistics if terminated
         if terminated:
-            info['episode_stats'] = self.episode_stats
             self.episode_stats['battery_cycles'] = self.battery.charge_cycles
+            info['episode_stats'] = self.episode_stats
             logger.info(f"Episode completed. Total cost: {self.episode_stats['total_cost']:.4f} EUR, "
                        f"Total reward: {self.episode_stats['total_reward']:.4f}")
         

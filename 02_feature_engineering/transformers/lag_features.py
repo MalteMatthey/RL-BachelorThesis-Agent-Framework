@@ -35,8 +35,22 @@ class LagFeatures(BaseTransformer):
                  print(f"Warning: Column '{timestamp_column_name}' is all NaNs after datetime conversion or conversion failed. Defaulting to 4 pph.")
         else:
             print(f"Warning: Timestamp column '{timestamp_column_name}' not found. Defaulting to 4 pph for lags.")
-        
         print(f"  - Using data resolution: {points_per_hour} points per hour for lag calculation.")
+        
+        # Create required lag features (always one timestep lag)
+        required_features = ['pv_generation_kwh', 'load_consumption_kwh']
+        lag_hours_required = 1 / points_per_hour  # One timestep lag
+        
+        print(f"  - Creating required lag features for {lag_hours_required:.3f}h lag:")
+        for base_feature in required_features:
+            if base_feature in df_out.columns:
+                shift_periods = 1  # Always one timestep
+                feature_name = f"required_{base_feature}_lag_{lag_hours_required:.3f}h"
+                shifted_series = df_out[base_feature].shift(shift_periods)
+                df_out[feature_name] = shifted_series.fillna(0)
+                print(f"    - Created '{feature_name}'")
+            else:
+                print(f"Warning: Required base feature '{base_feature}' not found in DataFrame. Skipping required lag.")
         
         features_config = self.params.get('features', {})
         for base_feature, config in features_config.items():

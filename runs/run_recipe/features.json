@@ -91,7 +91,7 @@
             "params": {
                 "features": {
                     "pv_generation_kwh": {
-                        "lags": [1, 2, 3, 4, 5, 6, 12, 24]
+                        "lags": [0.25, 1, 2, 3, 4, 5, 6, 12, 24]
                     },
                     "load_consumption_kwh": {
                         "lags": [0.25, 2, 3, 4, 5, 6, 12, 24]
@@ -117,8 +117,8 @@
     ],
     "raw_feature_selection": [
         "// 1. Raw Observation Features (single values for the current timestep)",
-        "pv_generation_kwh",
-        "load_consumption_kwh",
+        "pv_generation_kwh - DO NOT USE, as this is future information",
+        "load_consumption_kwh - DO NOT USE, as this is future information",
         "obs_temp",
         "obs_tempmin",
         "obs_tempmax",

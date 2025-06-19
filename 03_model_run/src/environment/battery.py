@@ -238,25 +238,6 @@ class Battery:
         self.total_energy_discharged = 0.0
         self.charge_cycles = 0.0
     
-    def get_stats(self) -> Dict[str, float]:
-        """
-        Get battery operation statistics.
-        
-        Returns:
-            Dictionary with battery statistics
-        """
-        return {
-            'soc_percent': self.get_soc_percent(),
-            'soc_kwh': self.soc_kwh,
-            'capacity_kwh': self.capacity_kwh,
-            'total_energy_charged': self.total_energy_charged,
-            'total_energy_discharged': self.total_energy_discharged,
-            'charge_cycles': self.charge_cycles,
-            'efficiency': self.efficiency,
-            'max_charge_power_kw': self.max_charge_power_kw,
-            'max_discharge_power_kw': self.max_discharge_power_kw
-        }
-    
     def __str__(self) -> str:
         """String representation of battery state."""
         return (f"Battery({self.capacity_kwh:.1f}kWh, "

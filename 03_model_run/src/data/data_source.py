@@ -50,27 +50,35 @@ class DataSource:
     def _validate_data(self) -> None:
         """
         Validate that the data contains required columns and is properly formatted.
-        
-        Raises:
-            ValueError: If required columns are missing or data is invalid
         """
-        required_columns = [
-            'price_h00_calculated_price_eur_mwh',
-            'price_h00_calculated_feed_in_eur_mwh',
-            'pv_generation_kwh_lag_0.25h',
-            'load_consumption_kwh_lag_0.25h'
+        # Columns for observation (what the agent sees)
+        required_observation_columns = [
+            'required_price_h00_calculated_price_eur_mwh',
+            'required_price_h00_calculated_feed_in_eur_mwh',
+            'required_pv_generation_kwh_lag_0.25h',
+            'required_load_consumption_kwh_lag_0.25h'
         ]
+        
+        # Columns for ground truth (what actually happens)
+        required_ground_truth_columns = [
+            'required_pv_generation_kwh',
+            'required_load_consumption_kwh'
+        ]
+        
+        required_columns = required_observation_columns + required_ground_truth_columns
         
         missing_columns = [col for col in required_columns if col not in self.data.columns]
         if missing_columns:
-            raise ValueError(f"Missing required columns: {missing_columns}")
+            raise ValueError(f"Missing required columns: {missing_columns}. "
+                             "Ensure your dataset has both lagged columns for observations "
+                             "and non-lagged (actual) columns for reward calculation.")
         
         # Check for NaN values in critical columns
         for col in required_columns:
             if self.data[col].isna().any():
                 logger.warning(f"Found NaN values in column: {col}")
                 # Fill NaN with forward fill then backward fill
-                self.data[col] = self.data[col].fillna(method='ffill').fillna(method='bfill')
+                self.data[col] = self.data[col].ffill().bfill()
         
         # Ensure data is sorted by index (assuming index represents time)
         if not self.data.index.is_monotonic_increasing:
@@ -78,10 +86,7 @@ class DataSource:
             self.data = self.data.sort_index()
         
         # Validate data ranges
-        if (self.data['price_h00_calculated_price_eur_mwh'] < 0).any():
-            logger.warning("Found negative electricity prices")
-        
-        if (self.data[['pv_generation_kwh_lag_0.25h', 'load_consumption_kwh_lag_0.25h']] < 0).any().any():
+        if (self.data[['required_pv_generation_kwh_lag_0.25h', 'required_load_consumption_kwh_lag_0.25h']] < 0).any().any():
             logger.warning("Found negative PV generation or load consumption values")
     
     def get_timestep(self, index: int) -> Dict[str, float]:
@@ -145,12 +150,43 @@ class DataSource:
     
     def get_feature_names(self) -> List[str]:
         """
-        Get the list of feature names.
+        Get all feature names (including required_ features for internal use).
         
         Returns:
-            List of feature column names
+            List of all feature column names
         """
         return self.feature_names.copy()
+    
+    def get_observation_feature_names(self) -> List[str]:
+        """
+        Get the list of feature names that should be used for agent observations.
+        Excludes features with 'required_' prefix which are only used for environment simulation.
+        
+        Returns:
+            List of observation feature column names (without required_ prefix features)
+        """
+        return [name for name in self.feature_names if not name.startswith('required_')]
+    
+    def get_observation_timestep_array(self, index: int) -> np.ndarray:
+        """
+        Get observation features for a specific timestep as numpy array.
+        Excludes features with 'required_' prefix which are only used for environment simulation.
+        
+        Args:
+            index: The timestep index (0-based)
+            
+        Returns:
+            Numpy array of observation feature values (excluding required_ features)
+            
+        Raises:
+            IndexError: If index is out of range
+        """
+        if not (0 <= index < self.num_timesteps):
+            raise IndexError(f"Index {index} out of range [0, {self.num_timesteps})")
+        
+        # Get only observation features (not required_ features)
+        observation_features = self.get_observation_feature_names()
+        return self.data.iloc[index][observation_features].values
     
     def get_price_data(self, index: int) -> Tuple[float, float]:
         """
@@ -173,20 +209,40 @@ class DataSource:
     
     def get_pv_load_data(self, index: int) -> Tuple[float, float]:
         """
-        Get PV generation and load consumption for a specific timestep.
+        Get LAGGED PV generation and load consumption for a specific timestep's observation.
         
         Args:
             index: The timestep index
             
         Returns:
-            Tuple of (pv_generation_kwh, load_consumption_kwh)
+            Tuple of (pv_generation_kwh_lagged, load_consumption_kwh_lagged)
         """
         if not (0 <= index < self.num_timesteps):
             raise IndexError(f"Index {index} out of range [0, {self.num_timesteps})")
         
         row = self.data.iloc[index]
-        pv_generation = row['pv_generation_kwh_lag_0.25h']
-        load_consumption = row['load_consumption_kwh_lag_0.25h']
+        pv_generation = row['required_pv_generation_kwh_lag_0.25h']
+        load_consumption = row['required_load_consumption_kwh_lag_0.25h']
+        
+        return pv_generation, load_consumption
+
+    def get_ground_truth_pv_load(self, index: int) -> Tuple[float, float]:
+        """
+        Get ACTUAL (non-lagged) PV generation and load for reward calculation.
+        
+        Args:
+            index: The timestep index
+            
+        Returns:
+            Tuple of (actual_pv_generation_kwh, actual_load_consumption_kwh)
+        """
+        if not (0 <= index < self.num_timesteps):
+            raise IndexError(f"Index {index} out of range [0, {self.num_timesteps})")
+        
+        row = self.data.iloc[index]
+        # Use the non-lagged columns for ground truth
+        pv_generation = row['required_pv_generation_kwh']
+        load_consumption = row['required_load_consumption_kwh']
         
         return pv_generation, load_consumption
     
@@ -198,40 +254,3 @@ class DataSource:
             Number of timesteps in the dataset
         """
         return self.num_timesteps
-    
-    def get_stats(self) -> Dict[str, Any]:
-        """
-        Get statistical summary of the data.
-        
-        Returns:
-            Dictionary with data statistics
-        """
-        stats = {
-            'num_timesteps': self.num_timesteps,
-            'num_features': len(self.feature_names),
-            'feature_names': self.feature_names,
-            'data_range': {
-                'electricity_price': {
-                    'min': self.data['price_h00_calculated_price_eur_mwh'].min(),
-                    'max': self.data['price_h00_calculated_price_eur_mwh'].max(),
-                    'mean': self.data['price_h00_calculated_price_eur_mwh'].mean()
-                },
-                'feed_in_price': {
-                    'min': self.data['price_h00_calculated_feed_in_eur_mwh'].min(),
-                    'max': self.data['price_h00_calculated_feed_in_eur_mwh'].max(),
-                    'mean': self.data['price_h00_calculated_feed_in_eur_mwh'].mean()
-                },
-                'pv_generation': {
-                    'min': self.data['pv_generation_kwh_lag_0.25h'].min(),
-                    'max': self.data['pv_generation_kwh_lag_0.25h'].max(),
-                    'mean': self.data['pv_generation_kwh_lag_0.25h'].mean()
-                },
-                'load_consumption': {
-                    'min': self.data['load_consumption_kwh_lag_0.25h'].min(),
-                    'max': self.data['load_consumption_kwh_lag_0.25h'].max(),
-                    'mean': self.data['load_consumption_kwh_lag_0.25h'].mean()
-                }
-            }
-        }
-        
-        return stats
