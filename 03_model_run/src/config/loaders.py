@@ -30,7 +30,7 @@ def load_model_params(path: Path) -> Dict[str, Any]:
         with open(path, 'r') as f:
             params = json.load(f)
     except json.JSONDecodeError as e:
-        raise json.JSONDecodeError(f"Invalid JSON in model parameters file: {e}")
+        raise json.JSONDecodeError(f"Invalid JSON in model parameters file: {e.msg}", e.doc, e.pos)
     
     # Remove comment fields from sb3_params to avoid conflicts
     if 'sb3_params' in params:
@@ -81,7 +81,7 @@ def load_household_config(path: Path) -> Dict[str, Any]:
         with open(path, 'r') as f:
             config = json.load(f)
     except json.JSONDecodeError as e:
-        raise json.JSONDecodeError(f"Invalid JSON in household configuration file: {e}")
+        raise json.JSONDecodeError(f"Invalid JSON in household configuration file: {e.msg}", e.doc, e.pos)
     
     # Validate required battery configuration
     if 'battery_configuration' not in config:
@@ -119,14 +119,38 @@ def validate_config_compatibility(model_params: Dict[str, Any], household_config
     battery_config = household_config['battery_configuration']
     
     if action_space['type'] == 'discrete':
-        # For discrete action space, ensure we have the required actions
-        if 'actions' not in action_space:
-            raise ValueError("Discrete action space requires 'actions' list")
-        
-        valid_actions = ['charge', 'idle', 'discharge']
-        for action in action_space['actions']:
-            if action not in valid_actions:
-                raise ValueError(f"Invalid action: {action}. Valid actions: {valid_actions}")
+        # For discrete action space, validate actions if specified
+        if 'actions' in action_space:
+            # Validate each action is a recognized format
+            valid_action_patterns = [
+                'idle',  # Idle action
+                'charge_surplus', 'discharge_to_load',  # Smart actions
+            ]
+            
+            for action in action_space['actions']:
+                # Check idle and smart actions
+                if action in valid_action_patterns:
+                    continue
+                    
+                # Check granular actions (charge_X/8, discharge_X/8)
+                if (action.startswith('charge_') and action.endswith('/8') and 
+                    action.replace('charge_', '').replace('/8', '').isdigit()):
+                    continue
+                    
+                if (action.startswith('discharge_') and action.endswith('/8') and 
+                    action.replace('discharge_', '').replace('/8', '').isdigit()):
+                    continue
+                    
+                logger.warning(f"Unrecognized action format: {action}")
+    
+    elif action_space['type'] == 'continuous':
+        # For continuous action space, validate idle threshold if specified
+        idle_threshold = action_space.get('idle_threshold', 0.05)
+        if not (0 <= idle_threshold <= 1.0):
+            raise ValueError(f"Idle threshold must be between 0 and 1, got: {idle_threshold}")
+    
+    else:
+        raise ValueError(f"Unsupported action space type: {action_space['type']}. Supported: 'discrete', 'continuous'")
     
     # Validate battery power limits
     if battery_config['battery_max_charge_power'] <= 0:
@@ -140,5 +164,10 @@ def validate_config_compatibility(model_params: Dict[str, Any], household_config
     
     if not (0 < battery_config['battery_efficiency'] <= 1):
         raise ValueError("Battery efficiency must be between 0 and 1")
+    
+    # Validate algorithm compatibility with action space
+    algorithm = model_params['algorithm']['name'].upper()
+    if action_space['type'] == 'continuous' and algorithm == 'DQN':
+        raise ValueError("DQN does not support continuous action spaces. Use PPO or A2C instead.")
     
     logger.info("Configuration compatibility validation passed")

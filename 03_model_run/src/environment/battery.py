@@ -44,12 +44,15 @@ class Battery:
         for key in required_keys:
             if key not in config:
                 raise ValueError(f"Missing required battery configuration: {key}")
-        
         # Store configuration
         self.capacity_kwh = float(config['battery_capacity_kwh'])
         self.efficiency = float(config['battery_efficiency'])
         self.max_charge_power_kw = float(config['battery_max_charge_power'])
         self.max_discharge_power_kw = float(config['battery_max_discharge_power'])
+        
+        # Minimum power levels (default to 10% of max power)
+        self.min_charge_power_kw = float(config.get('battery_min_charge_power', self.max_charge_power_kw * 0.1))
+        self.min_discharge_power_kw = float(config.get('battery_min_discharge_power', self.max_discharge_power_kw * 0.1))
         
         # SOC limits (default to 15%-90% for battery longevity)
         self.min_soc_percent = float(config.get('battery_min_soc_percent', 15.0))
@@ -58,7 +61,8 @@ class Battery:
         # Convert SOC limits to kWh
         self.min_soc_kwh = (self.min_soc_percent / 100.0) * self.capacity_kwh
         self.max_soc_kwh = (self.max_soc_percent / 100.0) * self.capacity_kwh
-          # Validate parameters
+        
+        # Validate parameters
         if self.capacity_kwh <= 0:
             raise ValueError("Battery capacity must be positive")
         if not (0 < self.efficiency <= 1):
@@ -67,6 +71,10 @@ class Battery:
             raise ValueError("Max charge power must be positive")
         if self.max_discharge_power_kw <= 0:
             raise ValueError("Max discharge power must be positive")
+        if self.min_charge_power_kw <= 0 or self.min_charge_power_kw > self.max_charge_power_kw:
+            raise ValueError("Min charge power must be positive and <= max charge power")
+        if self.min_discharge_power_kw <= 0 or self.min_discharge_power_kw > self.max_discharge_power_kw:
+            raise ValueError("Min discharge power must be positive and <= max discharge power")
         if not (0 <= self.min_soc_percent < self.max_soc_percent <= 100):
             raise ValueError("SOC limits must satisfy: 0 <= min_soc < max_soc <= 100")
         if not (self.min_soc_percent <= initial_soc_percent <= self.max_soc_percent):
@@ -80,9 +88,10 @@ class Battery:
         self.total_energy_charged = 0.0
         self.total_energy_discharged = 0.0
         self.charge_cycles = 0.0
+        
         logger.info(f"Initialized battery: {self.capacity_kwh:.1f} kWh capacity, "
-                   f"{self.max_charge_power_kw:.1f} kW max charge, "
-                   f"{self.max_discharge_power_kw:.1f} kW max discharge, "
+                   f"{self.max_charge_power_kw:.1f} kW max charge ({self.min_charge_power_kw:.1f} kW min), "
+                   f"{self.max_discharge_power_kw:.1f} kW max discharge ({self.min_discharge_power_kw:.1f} kW min), "
                    f"SOC limits: {self.min_soc_percent:.1f}%-{self.max_soc_percent:.1f}%, "
                    f"{initial_soc_percent:.1f}% initial SOC")
     

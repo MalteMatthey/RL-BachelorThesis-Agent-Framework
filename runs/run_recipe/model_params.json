@@ -38,7 +38,14 @@
     "_comment": "Environment configuration",
     "action_space": {
       "type": "discrete",
-      "actions": ["charge", "idle", "discharge"]
+      "actions": [
+        "idle",
+        "charge_1/8", "charge_2/8", "charge_3/8", "charge_4/8",
+        "charge_5/8", "charge_6/8", "charge_7/8", "charge_8/8",
+        "discharge_1/8", "discharge_2/8", "discharge_3/8", "discharge_4/8",
+        "discharge_5/8", "discharge_6/8", "discharge_7/8", "discharge_8/8",
+        "charge_surplus", "discharge_to_load"
+      ]
     },
     "episode_config": {
       "_comment": "Each episode is one full year of data (~35k timesteps)",

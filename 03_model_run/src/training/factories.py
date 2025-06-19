@@ -132,6 +132,15 @@ def create_wandb_config(model_params: Dict[str, Any], household_config: Dict[str
     Returns:
         Dictionary containing all relevant configuration for W&B
     """
+    # Determine action space size
+    action_space_config = model_params.get("environment", {}).get("action_space", {})
+    action_space_type = action_space_config.get("type", "discrete")
+    
+    if action_space_type == "discrete":
+        action_space_size = len(action_space_config.get("actions", ["charge", "idle", "discharge"]))
+    else:
+        action_space_size = "continuous"
+    
     return {
         # Model parameters
         **model_params["sb3_params"],
@@ -145,7 +154,8 @@ def create_wandb_config(model_params: Dict[str, Any], household_config: Dict[str
         "battery_max_power_kw": household_config["battery_configuration"]["battery_max_charge_power"],
         "data_timesteps": len(data_source),
         "observation_dim": len(data_source.get_observation_feature_names()) + 1,  # +1 for battery SOC
-        "action_space_size": 3,
+        "action_space_type": action_space_type,
+        "action_space_size": action_space_size,
         
         # Policy architecture
         "policy_net_arch": model_params.get("policy_kwargs", {}).get("net_arch", []),
