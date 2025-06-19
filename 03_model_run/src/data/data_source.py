@@ -183,7 +183,6 @@ class DataSource:
         """
         if not (0 <= index < self.num_timesteps):
             raise IndexError(f"Index {index} out of range [0, {self.num_timesteps})")
-        
         # Get only observation features (not required_ features)
         observation_features = self.get_observation_feature_names()
         return self.data.iloc[index][observation_features].values
@@ -202,8 +201,8 @@ class DataSource:
             raise IndexError(f"Index {index} out of range [0, {self.num_timesteps})")
         
         row = self.data.iloc[index]
-        electricity_price = row['price_h00_calculated_price_eur_mwh']
-        feed_in_price = row['price_h00_calculated_feed_in_eur_mwh']
+        electricity_price = row['required_price_h00_calculated_price_eur_mwh']
+        feed_in_price = row['required_price_h00_calculated_feed_in_eur_mwh']
         
         return electricity_price, feed_in_price
     
