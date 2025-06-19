@@ -41,11 +41,11 @@ class LagFeatures(BaseTransformer):
         required_features = ['pv_generation_kwh', 'load_consumption_kwh']
         lag_hours_required = 1 / points_per_hour  # One timestep lag
         
-        print(f"  - Creating required lag features for {lag_hours_required:.3f}h lag:")
+        print(f"  - Creating required lag features for {lag_hours_required:.2f}h lag:")
         for base_feature in required_features:
             if base_feature in df_out.columns:
                 shift_periods = 1  # Always one timestep
-                feature_name = f"required_{base_feature}_lag_{lag_hours_required:.3f}h"
+                feature_name = f"required_{base_feature}_lag_{lag_hours_required:.2f}h"
                 shifted_series = df_out[base_feature].shift(shift_periods)
                 df_out[feature_name] = shifted_series.fillna(0)
                 print(f"    - Created '{feature_name}'")
