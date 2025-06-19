@@ -11,7 +11,7 @@ class Battery:
     Simulates a residential battery energy storage system.
     
     Handles charging/discharging operations with realistic constraints including:
-    - Capacity limits (0-100% SOC)
+    - Capacity limits (configurable min/max SOC, default 15%-90%)
     - Power limits (max charge/discharge rates)
     - Efficiency losses
     - Energy balance calculations
@@ -20,13 +20,14 @@ class Battery:
     def __init__(self, config: Dict[str, Any], initial_soc_percent: float = 50.0):
         """
         Initialize the battery with configuration parameters.
-        
         Args:
             config: Battery configuration dictionary with keys:
                 - battery_capacity_kwh: Total battery capacity in kWh
                 - battery_efficiency: Round-trip efficiency (0-1)
                 - battery_max_charge_power: Maximum charging power in kW
                 - battery_max_discharge_power: Maximum discharging power in kW
+                - battery_min_soc_percent: Minimum allowed SOC (default 15%)
+                - battery_max_soc_percent: Maximum allowed SOC (default 90%)
             initial_soc_percent: Initial state of charge as percentage (0-100)
             
         Raises:
@@ -50,7 +51,14 @@ class Battery:
         self.max_charge_power_kw = float(config['battery_max_charge_power'])
         self.max_discharge_power_kw = float(config['battery_max_discharge_power'])
         
-        # Validate parameters
+        # SOC limits (default to 15%-90% for battery longevity)
+        self.min_soc_percent = float(config.get('battery_min_soc_percent', 15.0))
+        self.max_soc_percent = float(config.get('battery_max_soc_percent', 90.0))
+        
+        # Convert SOC limits to kWh
+        self.min_soc_kwh = (self.min_soc_percent / 100.0) * self.capacity_kwh
+        self.max_soc_kwh = (self.max_soc_percent / 100.0) * self.capacity_kwh
+          # Validate parameters
         if self.capacity_kwh <= 0:
             raise ValueError("Battery capacity must be positive")
         if not (0 < self.efficiency <= 1):
@@ -59,8 +67,10 @@ class Battery:
             raise ValueError("Max charge power must be positive")
         if self.max_discharge_power_kw <= 0:
             raise ValueError("Max discharge power must be positive")
-        if not (0 <= initial_soc_percent <= 100):
-            raise ValueError("Initial SOC must be between 0 and 100 percent")
+        if not (0 <= self.min_soc_percent < self.max_soc_percent <= 100):
+            raise ValueError("SOC limits must satisfy: 0 <= min_soc < max_soc <= 100")
+        if not (self.min_soc_percent <= initial_soc_percent <= self.max_soc_percent):
+            raise ValueError(f"Initial SOC must be between {self.min_soc_percent}% and {self.max_soc_percent}%")
         
         # Initialize state
         self.soc_kwh = (initial_soc_percent / 100.0) * self.capacity_kwh
@@ -70,10 +80,10 @@ class Battery:
         self.total_energy_charged = 0.0
         self.total_energy_discharged = 0.0
         self.charge_cycles = 0.0
-        
         logger.info(f"Initialized battery: {self.capacity_kwh:.1f} kWh capacity, "
                    f"{self.max_charge_power_kw:.1f} kW max charge, "
                    f"{self.max_discharge_power_kw:.1f} kW max discharge, "
+                   f"SOC limits: {self.min_soc_percent:.1f}%-{self.max_soc_percent:.1f}%, "
                    f"{initial_soc_percent:.1f}% initial SOC")
     
     def charge(self, power_kw: float, duration_h: float = 0.25) -> Tuple[float, float]:
@@ -101,9 +111,8 @@ class Battery:
         
         # Apply charging efficiency
         energy_stored_kwh = energy_input_kwh * self.efficiency
-        
-        # Check capacity constraints
-        available_capacity = self.capacity_kwh - self.soc_kwh
+        # Check capacity constraints (respect max SOC limit)
+        available_capacity = self.max_soc_kwh - self.soc_kwh
         energy_stored_kwh = min(energy_stored_kwh, available_capacity)
         
         # Recalculate actual power based on constraints
@@ -143,9 +152,8 @@ class Battery:
         
         # Calculate energy to be delivered
         energy_output_kwh = actual_power_kw * duration_h
-        
-        # Check available energy (account for discharge efficiency)
-        available_energy = self.soc_kwh * self.efficiency
+        # Check available energy (account for discharge efficiency and min SOC limit)
+        available_energy = max(0, (self.soc_kwh - self.min_soc_kwh) * self.efficiency)
         energy_output_kwh = min(energy_output_kwh, available_energy)
         
         # Calculate actual energy removed from battery (before efficiency)
@@ -204,7 +212,7 @@ class Battery:
         Returns:
             Available charging power in kW
         """
-        if self.soc_kwh >= self.capacity_kwh:
+        if self.soc_kwh >= self.max_soc_kwh:
             return 0.0
         return self.max_charge_power_kw
     
@@ -215,7 +223,7 @@ class Battery:
         Returns:
             Available discharging power in kW
         """
-        if self.soc_kwh <= 0:
+        if self.soc_kwh <= self.min_soc_kwh:
             return 0.0
         return self.max_discharge_power_kw
     
@@ -226,11 +234,12 @@ class Battery:
         Args:
             soc_percent: Target SOC percentage. If None, use initial SOC.
         """
+
         if soc_percent is None:
             self.soc_kwh = self.initial_soc_kwh
         else:
-            if not (0 <= soc_percent <= 100):
-                raise ValueError("SOC must be between 0 and 100 percent")
+            if not (self.min_soc_percent <= soc_percent <= self.max_soc_percent):
+                raise ValueError(f"SOC must be between {self.min_soc_percent}% and {self.max_soc_percent}%")
             self.soc_kwh = (soc_percent / 100.0) * self.capacity_kwh
         
         # Reset statistics

@@ -45,7 +45,7 @@ class DataSource:
         self.current_index = 0
         
         logger.info(f"Loaded data with {self.num_timesteps} timesteps and {len(self.feature_names)} features")
-        logger.info(f"Features: {self.feature_names}")
+        logger.info(f"All Features (required not part of state space): {self.feature_names}")
     
     def _validate_data(self) -> None:
         """
