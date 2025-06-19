@@ -127,6 +127,10 @@ class AggregationFeatures(BaseTransformer):
                 df[feature_name] = df[relevant_columns].max(axis=1)
             elif agg_func == 'min':
                 df[feature_name] = df[relevant_columns].min(axis=1)
+            elif agg_func == 'std':
+                df[feature_name] = df[relevant_columns].std(axis=1)
+            elif agg_func == 'median':
+                df[feature_name] = df[relevant_columns].median(axis=1)
             elif agg_func == 'hours_to_max':
                 max_cols = df[relevant_columns].idxmax(axis=1)
                 df[feature_name] = max_cols.apply(lambda col: self._get_relative_column_index(col, relevant_columns))

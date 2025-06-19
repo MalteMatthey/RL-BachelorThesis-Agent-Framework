@@ -5,7 +5,7 @@ Provides professional experiment tracking and clean separation of concerns.
 import sys
 import logging
 from pathlib import Path
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 
 # Add project root to path
 sys.path.append(str(Path(__file__).parent))
@@ -28,7 +28,8 @@ logger = logging.getLogger(__name__)
 def main(
     run_folder_name: str = "run_recipe", 
     config_file_name: str = "model_params.json", 
-    use_wandb: bool = True
+    use_wandb: bool = True,
+    checkpoint_path: Optional[str] = None
 ) -> Dict[str, Any]:
     """
     Main training function to orchestrate the RL training pipeline.
@@ -37,6 +38,7 @@ def main(
         run_folder_name: Path to the run folder containing configs and data
         config_file_name: Name of the model parameters file
         use_wandb: Whether to use Weights & Biases logging
+        checkpoint_path: Optional path to a checkpoint file to resume training from
         
     Returns:
         Dictionary containing training results and metadata
@@ -95,9 +97,8 @@ def main(
         results_dir.mkdir(exist_ok=True)
         log_dir = results_dir / "training_logs"
         log_dir.mkdir(exist_ok=True)
-        
         env = create_environment(data_source, household_config, model_params['environment'], log_dir)
-        model = create_model(env, model_params)
+        model = create_model(env, model_params, checkpoint_path)
 
         # 4. Initialize and Run Trainer
         logger.info("4. Setting up trainer...")

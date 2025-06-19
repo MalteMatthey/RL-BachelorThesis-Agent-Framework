@@ -3,11 +3,11 @@ Factory functions for creating RL environments and models.
 Centralizes object creation logic and makes it reusable across the project.
 """
 from pathlib import Path
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 import torch
 import logging
 
-from stable_baselines3 import DQN, PPO, A2C
+from stable_baselines3 import DQN, PPO, A2C, SAC
 from stable_baselines3.common.env_checker import check_env
 from stable_baselines3.common.monitor import Monitor
 
@@ -21,7 +21,8 @@ logger = logging.getLogger(__name__)
 ALGO_MAP = {
     'DQN': DQN,
     'PPO': PPO,
-    'A2C': A2C
+    'A2C': A2C,
+    'SAC': SAC
 }
 
 # Activation function mapping
@@ -61,14 +62,13 @@ def create_environment(
     )
     
     # Create base environment
-    env = BatteryControlEnv(
+    base_env = BatteryControlEnv(
         data_source=data_source,
         battery=battery,
         config=env_config
     )
-    
     # Wrap with Monitor for SB3 compatibility and basic logging
-    env = Monitor(env, str(log_dir))
+    env: Monitor = Monitor(base_env, str(log_dir))
     
     # Validate the environment
     try:
@@ -80,13 +80,14 @@ def create_environment(
     return env
 
 
-def create_model(env, model_params: Dict[str, Any]):
+def create_model(env, model_params: Dict[str, Any], checkpoint_path: Optional[Path] = None):
     """
     Initializes a Stable-Baselines3 RL model from configuration.
     
     Args:
         env: The environment to train on
         model_params: Configuration parameters for the model
+        checkpoint_path: Optional path to a checkpoint file to load from
         
     Returns:
         Initialized RL model ready for training
@@ -99,6 +100,15 @@ def create_model(env, model_params: Dict[str, Any]):
         raise ValueError(f"Unknown algorithm: {algo_name}. Available: {list(ALGO_MAP.keys())}")
     
     AlgorithmClass = ALGO_MAP[algo_name]
+    
+  # If checkpoint_path is provided, load from checkpoint
+    if checkpoint_path:
+        if not checkpoint_path.exists():
+            raise FileNotFoundError(f"Checkpoint file not found: {checkpoint_path}")
+        logger.info(f"Loading {algo_name} model from checkpoint: {checkpoint_path}")
+        model = AlgorithmClass.load(str(checkpoint_path), env=env)  # type: ignore
+        logger.info("Successfully loaded model from checkpoint")
+        return model
 
     # Handle activation function strings
     policy_kwargs = model_params.get("policy_kwargs", {}).copy()
@@ -139,7 +149,7 @@ def create_wandb_config(model_params: Dict[str, Any], household_config: Dict[str
     if action_space_type == "discrete":
         action_space_size = len(action_space_config.get("actions", ["charge", "idle", "discharge"]))
     else:
-        action_space_size = "continuous"
+        action_space_size = -1  # Use -1 to indicate continuous action space
     
     return {
         # Model parameters

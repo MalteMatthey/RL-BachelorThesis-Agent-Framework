@@ -74,6 +74,12 @@
                             "min": {
                                 "windows": [6, 12]
                             },
+                            "std": {
+                                "windows": [6, 12, 24]
+                            },
+                            "median": {
+                                "windows": [6, 12, 24]
+                            },
                             "hours_to_max": {
                                 "windows": [12, 24, 48]
                             },

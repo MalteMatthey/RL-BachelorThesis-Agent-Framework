@@ -91,10 +91,10 @@ class WandbCallback(BaseCallback):
                     "episode/avg_reward_last_10": np.mean(self.episode_rewards[-10:]) if len(self.episode_rewards) >= 10 else episode_reward,
                     "episode/avg_cost_last_10": np.mean(self.episode_costs[-10:]) if len(self.episode_costs) >= 10 else episode_cost,
                     
-                    # Performance metrics
-                    "performance/cost_per_kwh": episode_cost / max(episode_stats.get('grid_import_kwh', 1), 0.1),
-                    "performance/daily_cost_estimate": episode_cost * (24 * 4) / max(episode_length, 1),
-                    "performance/annual_cost_estimate": episode_cost * (365 * 24 * 4) / max(episode_length, 1),
+                    # Performance metrics (episode is one year)
+                    "performance/cost_per_kwh": episode_cost / max(episode_stats.get('grid_import_kwh', 0) or 0.1, 0.1),
+                    "performance/annual_cost_eur": episode_cost,
+                    "performance/daily_cost_estimate": episode_cost / 365,
                 }, step=self.step_count)
                 
                 logger.info(f"Episode {episode_num}: Reward={episode_reward:.2f}, Cost={episode_cost:.2f} EUR")
