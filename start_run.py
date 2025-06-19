@@ -127,10 +127,11 @@ def main(use_wandb: bool = True, run_folder_name: str = DEFAULT_RUN_FOLDER_NAME)
         print("\n" + "="*50)
         print("MODEL RUN COMPLETED")
         print("="*50)
-        
         # Print final results
         print("\nPipeline Results:")
-        print(f"  Feature Engineering: {'✓ Success' if feature_result else '✗ Failed'}")
+        # Check if feature_result is a DataFrame (success) or None/error (failure)
+        feature_success = feature_result is not None and hasattr(feature_result, 'shape')
+        print(f"  Feature Engineering: {'✓ Success' if feature_success else '✗ Failed'}")
         print(f"  Model Training: {'✓ Success' if model_result and model_result.get('success', False) else '✗ Failed'}")
         
         if model_result and model_result.get('success', False):

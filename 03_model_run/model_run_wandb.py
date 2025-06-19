@@ -8,6 +8,7 @@ from pathlib import Path
 import logging
 import wandb
 import numpy as np
+import torch
 
 # Stable-Baselines3 imports
 from stable_baselines3 import DQN, PPO, A2C
@@ -40,13 +41,13 @@ class WandbCallback(BaseCallback):
     """
     Custom callback for logging training metrics to Weights & Biases.
     """
-    
     def __init__(self, verbose=0):
         super().__init__(verbose)
         self.episode_rewards = []
         self.episode_lengths = []
         self.episode_costs = []
         self.step_count = 0
+        self.last_episode_step = 0
     
     def _on_step(self) -> bool:
         """
@@ -54,10 +55,79 @@ class WandbCallback(BaseCallback):
         """
         self.step_count += 1
         
+        # Check for episode completion (works for all algorithms)
+        infos = self.locals.get('infos', [])
+        if infos and len(infos) > 0:
+            info = infos[0]
+            
+            # Monitor wrapper puts episode info in '_episode' key when episode completes
+            # Also check for direct episode_stats (for non-Monitor wrapped environments)
+            episode_completed = False
+            episode_reward = None
+            episode_length = None
+            episode_stats = None
+            
+            # Check Monitor wrapper episode completion
+            if '_episode' in info:
+                episode_completed = True
+                episode_reward = info['_episode']['r']
+                episode_length = info['_episode']['l']
+                # Note: Monitor doesn't preserve custom episode_stats, so we need to track differently
+            elif 'episode_stats' in info:
+                # Direct episode stats from unwrapped environment
+                episode_completed = True
+                episode_stats = info['episode_stats']
+                episode_reward = episode_stats.get('total_reward', 0)
+                episode_length = self.step_count - getattr(self, 'last_episode_step', 0)
+            
+            if episode_completed:
+                episode_num = len(self.episode_rewards)
+                
+                # For Monitor wrapper, estimate cost from reward (reward = -cost in your env)
+                if episode_stats is None:
+                    episode_cost = -episode_reward  # Since reward = -cost
+                    # Create minimal stats for logging
+                    episode_stats = {
+                        'total_cost': episode_cost,
+                        'total_reward': episode_reward,
+                        'grid_import_kwh': 0,  # Not available from Monitor
+                        'grid_export_kwh': 0,  # Not available from Monitor
+                        'battery_cycles': 0    # Not available from Monitor
+                    }
+                else:
+                    episode_cost = episode_stats.get('total_cost', 0)
+                
+                # Store episode data
+                self.episode_rewards.append(episode_reward)
+                self.episode_costs.append(episode_cost)
+                self.episode_lengths.append(episode_length)
+                self.last_episode_step = self.step_count
+                
+                # Log episode metrics
+                wandb.log({
+                    "episode/reward": episode_reward,
+                    "episode/cost_eur": episode_cost,
+                    "episode/length": episode_length,
+                    "episode/number": episode_num,
+                    "episode/grid_import_kwh": episode_stats.get('grid_import_kwh', 0),
+                    "episode/grid_export_kwh": episode_stats.get('grid_export_kwh', 0),
+                    "episode/battery_cycles": episode_stats.get('battery_cycles', 0),
+                    
+                    # Running averages
+                    "episode/avg_reward_last_10": np.mean(self.episode_rewards[-10:]) if len(self.episode_rewards) >= 10 else episode_reward,
+                    "episode/avg_cost_last_10": np.mean(self.episode_costs[-10:]) if len(self.episode_costs) >= 10 else episode_cost,
+                    
+                    # Performance metrics
+                    "performance/cost_per_kwh": episode_cost / max(episode_stats.get('grid_import_kwh', 1), 0.1),
+                    "performance/daily_cost_estimate": episode_cost * (24 * 4) / max(episode_length, 1),
+                    "performance/annual_cost_estimate": episode_cost * (365 * 24 * 4) / max(episode_length, 1),
+                }, step=self.step_count)
+                
+                logger.info(f"Episode {episode_num}: Reward={episode_reward:.2f}, Cost={episode_cost:.2f} EUR")
+        
         # Log step-level metrics every 1000 steps
         if self.step_count % 1000 == 0:
             # Get current info if available
-            infos = self.locals.get('infos', [])
             if infos and len(infos) > 0:
                 info = infos[0]
                 
@@ -69,51 +139,7 @@ class WandbCallback(BaseCallback):
                     "step/cost_eur": info.get('cost_eur', 0),
                     "step/action": info.get('action_name', 'unknown'),
                 }, step=self.step_count)
-        
         return True
-    
-    def _on_rollout_end(self) -> None:
-        """
-        Called at the end of each rollout.
-        """
-        # Get episode statistics if available
-        infos = self.locals.get('infos', [])
-        
-        for info in infos:
-            if 'episode_stats' in info:
-                stats = info['episode_stats']
-                episode_num = len(self.episode_rewards)
-                
-                # Store episode data
-                episode_reward = stats.get('total_reward', 0)
-                episode_cost = stats.get('total_cost', 0)
-                episode_length = len(self.locals.get('obs_tensor', [0]))
-                
-                self.episode_rewards.append(episode_reward)
-                self.episode_costs.append(episode_cost)
-                self.episode_lengths.append(episode_length)
-                
-                # Log episode metrics
-                wandb.log({
-                    "episode/reward": episode_reward,
-                    "episode/cost_eur": episode_cost,
-                    "episode/length": episode_length,
-                    "episode/number": episode_num,
-                    "episode/grid_import_kwh": stats.get('grid_import_kwh', 0),
-                    "episode/grid_export_kwh": stats.get('grid_export_kwh', 0),
-                    "episode/battery_cycles": stats.get('battery_cycles', 0),
-                    
-                    # Running averages
-                    "episode/avg_reward_last_10": np.mean(self.episode_rewards[-10:]) if len(self.episode_rewards) >= 10 else episode_reward,
-                    "episode/avg_cost_last_10": np.mean(self.episode_costs[-10:]) if len(self.episode_costs) >= 10 else episode_cost,
-                    
-                    # Performance metrics
-                    "performance/cost_per_kwh": episode_cost / max(stats.get('grid_import_kwh', 1), 0.1),
-                    "performance/daily_cost_estimate": episode_cost * (24 * 4) / max(episode_length, 1),
-                    "performance/annual_cost_estimate": episode_cost * (365 * 24 * 4) / max(episode_length, 1),
-                }, step=self.step_count)
-                
-                logger.info(f"Episode {episode_num}: Reward={episode_reward:.2f}, Cost={episode_cost:.2f} EUR")
 
 def main(run_folder_name: str = None, config_file_name: str = "model_params.json", use_wandb: bool = True):
     """
@@ -187,9 +213,11 @@ def main(run_folder_name: str = None, config_file_name: str = "model_params.json
                 "policy_net_arch": model_params.get("policy_kwargs", {}).get("net_arch", []),
                 "features": data_source.get_feature_names()
             })
+        # 3. Create results directory and initialize environment
+        print("3. Creating results directory and initializing environment...")
+        results_dir = run_path / "results"
+        results_dir.mkdir(exist_ok=True)
         
-        # 3. Initialize Environment
-        print("3. Initializing battery and environment...")
         battery = Battery(
             config=household_config['battery_configuration'],
             initial_soc_percent=50.0
@@ -203,7 +231,7 @@ def main(run_folder_name: str = None, config_file_name: str = "model_params.json
         
         # Store reference and wrap with Monitor
         unwrapped_env = env
-        log_dir = run_path / "training_logs"
+        log_dir = results_dir / "training_logs"
         log_dir.mkdir(exist_ok=True)
         env = Monitor(env, str(log_dir))
         
@@ -221,20 +249,38 @@ def main(run_folder_name: str = None, config_file_name: str = "model_params.json
         
         AlgorithmClass = ALGO_MAP[algo_name]
         
+        # --- Activation function mapping fix ---
+        policy_kwargs = model_params.get("policy_kwargs", {}).copy()
+        if "activation_fn" in policy_kwargs and isinstance(policy_kwargs["activation_fn"], str):
+            activation_map = {
+                "relu": torch.nn.ReLU,
+                "tanh": torch.nn.Tanh,
+                "sigmoid": torch.nn.Sigmoid,
+                "leaky_relu": torch.nn.LeakyReLU,
+                "elu": torch.nn.ELU,
+                "selu": torch.nn.SELU,
+                "gelu": torch.nn.GELU,
+            }
+            act_str = policy_kwargs["activation_fn"].lower()
+            if act_str in activation_map:
+                policy_kwargs["activation_fn"] = activation_map[act_str]
+            else:
+                raise ValueError(f"Unknown activation function string: {policy_kwargs['activation_fn']}")
+        # --- End activation function mapping fix ---
+
         model = AlgorithmClass(
             env=env,
-            policy_kwargs=model_params.get("policy_kwargs", {}),
+            policy_kwargs=policy_kwargs,
             **model_params["sb3_params"]
         )
         
         # 6. Setup Callbacks
         print("6. Setting up training callbacks...")
         callbacks = []
-        
         # Checkpoint callback
         checkpoint_callback = CheckpointCallback(
             save_freq=50000,
-            save_path=str(run_path / "checkpoints"),
+            save_path=str(results_dir / "checkpoints"),
             name_prefix="model_checkpoint"
         )
         callbacks.append(checkpoint_callback)
@@ -249,7 +295,7 @@ def main(run_folder_name: str = None, config_file_name: str = "model_params.json
         print(f"7. Starting training for {total_timesteps:,} timesteps...")
         print(f"   Estimated episodes: {total_timesteps / len(data_source):.1f}")
         
-        if use_wandb:
+        if use_wandb and wandb.run:
             print(f"   Track progress at: {wandb.run.url}")
         
         # Train the model
@@ -262,7 +308,7 @@ def main(run_folder_name: str = None, config_file_name: str = "model_params.json
         
         # 8. Save Final Model
         print("8. Saving trained model...")
-        model_save_path = run_path / f"{model_params['run_name']}.zip"
+        model_save_path = results_dir / f"{model_params['run_name']}.zip"
         model.save(model_save_path)
         
         # 9. Final Evaluation
@@ -313,23 +359,22 @@ def main(run_folder_name: str = None, config_file_name: str = "model_params.json
             "algorithm": algo_name,
             "total_timesteps": int(total_timesteps),
             "final_evaluation_reward": float(total_reward),
-            "wandb_run_id": wandb.run.id if use_wandb else None,
-            "wandb_run_url": wandb.run.url if use_wandb else None,
+            "wandb_run_id": wandb.run.id if use_wandb and wandb.run else None,
+            "wandb_run_url": wandb.run.url if use_wandb and wandb.run else None,
         }
         
-        metadata_path = run_path / "training_metadata.json"
+        metadata_path = results_dir / "training_metadata.json"
         with open(metadata_path, 'w') as f:
             json.dump(training_metadata, f, indent=2)
-        
         print("=== Training completed successfully! ===")
-        if use_wandb:
+        if use_wandb and wandb.run:
             print(f"📊 View results at: {wandb.run.url}")
             wandb.finish()
         
         return {
             "success": True,
             "model_path": str(model_save_path),
-            "wandb_url": wandb.run.url if use_wandb else None,
+            "wandb_url": wandb.run.url if use_wandb and wandb.run else None,
             "total_timesteps": total_timesteps,
             "algorithm": algo_name
         }

@@ -21,9 +21,6 @@ class BatteryControlEnv(gym.Env):
     household load, and dynamic electricity prices.
     """
     
-    # Render modes supported by this environment
-    metadata = {"render_modes": ["human", "rgb_array"], "render_fps": 4}
-    
     def __init__(
         self,
         data_source: DataSource,
@@ -194,6 +191,7 @@ class BatteryControlEnv(gym.Env):
             return 0.0, 0.0
         else:
             raise ValueError(f"Unknown action: {action_name}")
+    
     def step(self, action: int) -> Tuple[np.ndarray, float, bool, bool, Dict[str, Any]]:
         """
         Execute one time step within the environment.
@@ -234,7 +232,7 @@ class BatteryControlEnv(gym.Env):
         
         # Get prices for the current period (known in advance)
         electricity_price, feed_in_price = self.data_source.get_price_data(self.current_step)
-          # Execute battery action for the current period
+        # Execute battery action for the current period
         battery_power_kw, battery_energy_kwh = self._take_action(action)
 
         # For a realistic simulation, use the same lagged PV/load data that the agent
@@ -263,7 +261,9 @@ class BatteryControlEnv(gym.Env):
         truncated = False  # We don't truncate episodes early
         
         # Get next observation (for the next decision)
-        next_obs = self._get_observation()        # Prepare info dictionary
+        next_obs = self._get_observation()
+        
+        # Prepare info dictionary
         info = {
             'step': self.current_step,
             'pv_generation_kwh': pv_kwh,
@@ -333,31 +333,6 @@ class BatteryControlEnv(gym.Env):
         logger.info(f"Environment reset. Episode length: {self.episode_length} steps")
         
         return initial_obs, info
-    
-    def render(self) -> Optional[np.ndarray]:
-        """
-        Render the environment.
-        
-        Returns:
-            RGB array if render_mode is "rgb_array", None otherwise
-        """
-        if self.render_mode == "human":
-            # Print current state to console
-            print(f"Step: {self.current_step}/{self.episode_length}")
-            print(f"Battery SOC: {self.battery.get_soc_percent():.1f}%")
-            if self.current_step < len(self.data_source):
-                pv, load = self.data_source.get_pv_load_data(self.current_step)
-                price, feed_in = self.data_source.get_price_data(self.current_step)
-                print(f"PV: {pv:.3f} kWh, Load: {load:.3f} kWh")
-                print(f"Price: {price:.2f} EUR/MWh, Feed-in: {feed_in:.2f} EUR/MWh")
-            print("-" * 40)
-        
-        elif self.render_mode == "rgb_array":
-            # For RGB array rendering, we would need to implement visualization
-            # This is a placeholder for now
-            return np.zeros((400, 600, 3), dtype=np.uint8)
-        
-        return None
     
     def close(self):
         """Clean up environment resources."""

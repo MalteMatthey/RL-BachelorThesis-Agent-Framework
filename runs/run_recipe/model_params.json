@@ -1,3 +1,48 @@
 {
-  "todo": "define the model parameters for the recipe"
+  "run_name": "RecipeRun",
+  "_comment": "Describe what this run is for, e.g., 'DQN training with 3-layer MLP policy'",
+  "algorithm": {
+    "name": "DQN",
+    "_comment": "The RL algorithm to use from Stable-Baselines3"
+  },
+  "sb3_params": {
+    "_comment": "Parameters passed directly to the SB3 DQN constructor",
+    "policy": "MlpPolicy",
+    "learning_rate": 0.0005,
+    "buffer_size": 100000,
+    "learning_starts": 1000,
+    "batch_size": 64,
+    "gamma": 0.99,
+    "tau": 1.0,
+    "train_freq": 4,
+    "gradient_steps": 1,
+    "target_update_interval": 1000,
+    "exploration_fraction": 0.3,
+    "exploration_initial_eps": 1.0,
+    "exploration_final_eps": 0.05,
+    "max_grad_norm": 10,
+    "verbose": 1
+  },
+  "policy_kwargs": {
+    "_comment": "Network architecture for MlpPolicy",
+    "net_arch": [256, 256, 128],
+    "activation_fn": "relu"
+  },
+  "training": {
+    "_comment": "Parameters for the model's .learn() method",
+    "total_timesteps": 3500000,
+    "_timesteps_comment": "About 100 full yearly episodes (35k timesteps each)"
+  },
+  "environment": {
+    "_comment": "Environment configuration",
+    "action_space": {
+      "type": "discrete",
+      "actions": ["charge", "idle", "discharge"]
+    },
+    "episode_config": {
+      "_comment": "Each episode is one full year of data (~35k timesteps)",
+      "episode_type": "yearly",
+      "timestep_duration_minutes": 15
+    }
+  }
 }
