@@ -16,8 +16,8 @@ except ImportError:
     WANDB_AVAILABLE = False
     print("W&B not available, falling back to standard training")
 
-# Constant defining the run folder name
-RUN_FOLDER_NAME = "run_001_initial_minimal_dqn_test"
+# Constant defining the default run folder name
+DEFAULT_RUN_FOLDER_NAME = "run_001_initial_minimal_dqn_test"
 
 def load_run_config(run_folder_name: str) -> dict:
     """
@@ -86,19 +86,20 @@ def run_model_training(run_folder_name: str, use_wandb: bool = True):
     
     return result
 
-def main(use_wandb: bool = True):
+def main(use_wandb: bool = True, run_folder_name: str = DEFAULT_RUN_FOLDER_NAME):
     """
     Main orchestration function with W&B support.
     
     Args:
         use_wandb: Whether to use Weights & Biases for experiment tracking
+        run_folder_name: Name of the run folder containing configurations
     """
     try:
-        print(f"Starting orchestrated run with folder: {RUN_FOLDER_NAME}")
+        print(f"Starting orchestrated run with folder: {run_folder_name}")
         
         # Load run configuration
         print("Loading run configuration...")
-        run_config = load_run_config(RUN_FOLDER_NAME)
+        run_config = load_run_config(run_folder_name)
         
         data_folder_name = run_config.get("data_folder_name")
         if not data_folder_name:
@@ -111,7 +112,7 @@ def main(use_wandb: bool = True):
         print("STARTING FEATURE ENGINEERING")
         print("="*50)
         
-        feature_result = run_feature_engineering(RUN_FOLDER_NAME, data_folder_name)
+        feature_result = run_feature_engineering(run_folder_name, data_folder_name)
         print("\n" + "="*50)
         print("FEATURE ENGINEERING COMPLETED")
         print("="*50)
@@ -121,14 +122,14 @@ def main(use_wandb: bool = True):
         print("="*50)
         
         # Execute model run with W&B
-        model_result = run_model_training(RUN_FOLDER_NAME, use_wandb=use_wandb)
+        model_result = run_model_training(run_folder_name, use_wandb=use_wandb)
         
         print("\n" + "="*50)
         print("MODEL RUN COMPLETED")
         print("="*50)
         
         # Print final results
-        print(f"\nPipeline Results:")
+        print("\nPipeline Results:")
         print(f"  Feature Engineering: {'✓ Success' if feature_result else '✗ Failed'}")
         print(f"  Model Training: {'✓ Success' if model_result and model_result.get('success', False) else '✗ Failed'}")
         
@@ -150,6 +151,13 @@ def main(use_wandb: bool = True):
 if __name__ == "__main__":
     # Check for command line arguments
     use_wandb = "--no-wandb" not in sys.argv
-    
-    main(use_wandb=use_wandb)
+    # Accept run folder name as an argument (first non-flag argument)
+    run_folder_name = None
+    for arg in sys.argv[1:]:
+        if not arg.startswith("--"):
+            run_folder_name = arg
+            break
+    if run_folder_name is None:
+        run_folder_name = DEFAULT_RUN_FOLDER_NAME
+    main(use_wandb=use_wandb, run_folder_name=run_folder_name)
     print("All pipeline steps completed successfully!")
