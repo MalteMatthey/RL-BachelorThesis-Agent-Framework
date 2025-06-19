@@ -1,0 +1,70 @@
+"""
+Experiment tracking module for managing Weights & Biases integration.
+Handles experiment initialization, metric logging, and artifact management.
+"""
+import wandb
+from typing import Dict, List, Optional
+
+
+class ExperimentTracker:
+    """Manages experiment tracking with Weights & Biases."""
+    
+    def __init__(
+        self, 
+        use_wandb: bool, 
+        project_name: str, 
+        config: dict, 
+        tags: Optional[List[str]] = None, 
+        notes: Optional[str] = None
+    ):
+        self.use_wandb = use_wandb
+        self.run = None
+        if not self.use_wandb:
+            return        
+            
+        # Extract algorithm name - handle both original and flattened config
+        algorithm_name = 'unknown'
+        if 'algorithm' in config:
+            if isinstance(config['algorithm'], dict):
+                algorithm_name = config['algorithm']['name']
+            else:
+                algorithm_name = str(config['algorithm'])
+        
+        self.run = wandb.init(
+            project=project_name,
+            config=config,
+            name=f"{config.get('run_name', 'default')}_{algorithm_name}",
+            tags=tags or ["reinforcement-learning", "battery-control", "household-energy"],
+            notes=notes or f"Training {algorithm_name} agent for household battery control"
+        )
+
+    def log_artifact(self, model_path: str, name: str, description: str):
+        """Log a model artifact to W&B."""
+        if not self.use_wandb or not self.run:
+            return
+        
+        artifact = wandb.Artifact(name=name, type="model", description=description)
+        artifact.add_file(model_path)
+        self.run.log_artifact(artifact)
+
+    def log_metrics(self, metrics: Dict, step: Optional[int] = None):
+        """Log metrics to W&B."""
+        if not self.use_wandb or not self.run:
+            return
+        
+        wandb.log(metrics, step=step)
+
+    def finish(self, exit_code: int = 0):
+        """Finish the W&B run."""
+        if self.use_wandb and self.run:
+            self.run.finish(exit_code=exit_code)
+
+    @property
+    def url(self) -> Optional[str]:
+        """Get the W&B run URL."""
+        return self.run.url if self.use_wandb and self.run else None
+
+    @property
+    def id(self) -> Optional[str]:
+        """Get the W&B run ID."""
+        return self.run.id if self.use_wandb and self.run else None

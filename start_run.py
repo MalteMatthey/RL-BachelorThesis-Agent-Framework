@@ -8,7 +8,7 @@ from feature_engineering import main as feature_engineering_main
 
 # Add the model run directory to the path for clean imports
 sys.path.append(str(Path(__file__).parent / "03_model_run"))
-from model_run_wandb import main as model_run_wandb_main
+from train import main as train_main
 
 # Constant defining the default run folder name
 DEFAULT_RUN_FOLDER_NAME = "run_001_initial_minimal_dqn_test"
@@ -72,10 +72,10 @@ def run_model_training(run_folder_name: str, use_wandb: bool = True):
     # Use W&B version if available and requested
     if use_wandb:
         print("🚀 Using Weights & Biases for advanced tracking!")
-        result = model_run_wandb_main(str(run_folder_path), "model_params.json", use_wandb=True)
+        result = train_main(str(run_folder_path), "model_params.json", use_wandb=True)
     else:
         print("Using local model run without W&B tracking.")
-        result = model_run_wandb_main(str(run_folder_path), "model_params.json", use_wandb=False)
+        result = train_main(str(run_folder_path), "model_params.json", use_wandb=False)
     
     return result
 
@@ -112,7 +112,7 @@ def main(use_wandb: bool = True, run_folder_name: str = DEFAULT_RUN_FOLDER_NAME)
         print("="*50)
 
         print("\n" + "="*50)
-        print("STARTING MODEL RUN WITH ADVANCED TRACKING")
+        print("STARTING MODEL RUN")
         print("="*50)
         
         # Execute model run with W&B

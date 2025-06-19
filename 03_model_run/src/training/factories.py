@@ -1,0 +1,156 @@
+"""
+Factory functions for creating RL environments and models.
+Centralizes object creation logic and makes it reusable across the project.
+"""
+from pathlib import Path
+from typing import Dict, Any
+import torch
+import logging
+
+from stable_baselines3 import DQN, PPO, A2C
+from stable_baselines3.common.env_checker import check_env
+from stable_baselines3.common.monitor import Monitor
+
+from src.data.data_source import DataSource
+from src.environment.battery import Battery
+from src.environment.battery_control_env import BatteryControlEnv
+
+logger = logging.getLogger(__name__)
+
+# Algorithm mapping for Stable-Baselines3
+ALGO_MAP = {
+    'DQN': DQN,
+    'PPO': PPO,
+    'A2C': A2C
+}
+
+# Activation function mapping
+ACTIVATION_MAP = {
+    "relu": torch.nn.ReLU,
+    "tanh": torch.nn.Tanh,
+    "sigmoid": torch.nn.Sigmoid,
+    "leaky_relu": torch.nn.LeakyReLU,
+    "elu": torch.nn.ELU,
+    "selu": torch.nn.SELU,
+    "gelu": torch.nn.GELU,
+}
+
+
+def create_environment(
+    data_source: DataSource, 
+    household_config: Dict[str, Any], 
+    env_config: Dict[str, Any], 
+    log_dir: Path
+):
+    """
+    Creates, validates, and wraps the RL environment.
+    
+    Args:
+        data_source: The data source for the environment
+        household_config: Configuration for the household setup
+        env_config: Environment-specific configuration
+        log_dir: Directory for logging environment data
+        
+    Returns:
+        Wrapped and validated environment ready for training
+    """
+    # Create battery instance
+    battery = Battery(
+        config=household_config['battery_configuration'],
+        initial_soc_percent=50.0
+    )
+    
+    # Create base environment
+    env = BatteryControlEnv(
+        data_source=data_source,
+        battery=battery,
+        config=env_config
+    )
+    
+    # Wrap with Monitor for SB3 compatibility and basic logging
+    env = Monitor(env, str(log_dir))
+    
+    # Validate the environment
+    try:
+        check_env(env, warn=True)
+        logger.info("Environment validation passed!")
+    except Exception as e:
+        logger.warning(f"Environment validation warning: {e}")
+        
+    return env
+
+
+def create_model(env, model_params: Dict[str, Any]):
+    """
+    Initializes a Stable-Baselines3 RL model from configuration.
+    
+    Args:
+        env: The environment to train on
+        model_params: Configuration parameters for the model
+        
+    Returns:
+        Initialized RL model ready for training
+        
+    Raises:
+        ValueError: If unknown algorithm or activation function is specified
+    """
+    algo_name = model_params['algorithm']['name'].upper()
+    if algo_name not in ALGO_MAP:
+        raise ValueError(f"Unknown algorithm: {algo_name}. Available: {list(ALGO_MAP.keys())}")
+    
+    AlgorithmClass = ALGO_MAP[algo_name]
+
+    # Handle activation function strings
+    policy_kwargs = model_params.get("policy_kwargs", {}).copy()
+    if "activation_fn" in policy_kwargs and isinstance(policy_kwargs["activation_fn"], str):
+        act_str = policy_kwargs["activation_fn"].lower()
+        if act_str in ACTIVATION_MAP:
+            policy_kwargs["activation_fn"] = ACTIVATION_MAP[act_str]
+        else:
+            raise ValueError(f"Unknown activation function string: {act_str}. Available: {list(ACTIVATION_MAP.keys())}")
+
+    # Create and return the model
+    model = AlgorithmClass(
+        env=env,
+        policy_kwargs=policy_kwargs,
+        **model_params["sb3_params"]
+    )
+    
+    logger.info(f"Created {algo_name} model with policy architecture: {policy_kwargs.get('net_arch', 'default')}")
+    return model
+
+
+def create_wandb_config(model_params: Dict[str, Any], household_config: Dict[str, Any], data_source: DataSource) -> Dict[str, Any]:
+    """
+    Creates a comprehensive configuration dictionary for W&B logging.
+    
+    Args:
+        model_params: Model configuration parameters
+        household_config: Household setup configuration
+        data_source: Data source for feature information
+        
+    Returns:
+        Dictionary containing all relevant configuration for W&B
+    """
+    return {
+        # Model parameters
+        **model_params["sb3_params"],
+        "algorithm": model_params["algorithm"]["name"],
+        "total_timesteps": model_params["training"]["total_timesteps"],
+        "run_name": model_params["run_name"],
+        
+        # Environment parameters
+        "episode_length": len(data_source),
+        "battery_capacity_kwh": household_config["battery_configuration"]["battery_capacity_kwh"],
+        "battery_max_power_kw": household_config["battery_configuration"]["battery_max_charge_power"],
+        "data_timesteps": len(data_source),
+        "observation_dim": len(data_source.get_observation_feature_names()) + 1,  # +1 for battery SOC
+        "action_space_size": 3,
+        
+        # Policy architecture
+        "policy_net_arch": model_params.get("policy_kwargs", {}).get("net_arch", []),
+        "features": data_source.get_observation_feature_names(),
+        
+        # Environment configuration
+        **model_params.get("environment", {}),
+    }
