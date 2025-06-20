@@ -24,10 +24,13 @@ class WandbCallback(BaseCallback):
         self.episode_costs = []
         self.step_count = 0
         self.last_episode_step = 0
-
+    
     def _on_step(self) -> bool:
         """Called at each step of the training."""
         self.step_count += 1
+        
+        # Use the model's actual timestep count for W&B logging (handles resume correctly)
+        actual_timestep = self.model.num_timesteps
         
         # Check for episode completion (works for all algorithms)
         infos = self.locals.get('infos', [])
@@ -77,7 +80,7 @@ class WandbCallback(BaseCallback):
                 self.episode_lengths.append(episode_length)
                 self.last_episode_step = self.step_count
                 
-                # Log episode metrics
+                # Log episode metrics using actual timestep
                 wandb.log({
                     "episode/reward": episode_reward,
                     "episode/cost_eur": episode_cost,
@@ -95,23 +98,23 @@ class WandbCallback(BaseCallback):
                     "performance/cost_per_kwh": episode_cost / max(episode_stats.get('grid_import_kwh', 0) or 0.1, 0.1),
                     "performance/annual_cost_eur": episode_cost,
                     "performance/daily_cost_estimate": episode_cost / 365,
-                }, step=self.step_count)
+                }, step=actual_timestep)
                 
                 logger.info(f"Episode {episode_num}: Reward={episode_reward:.2f}, Cost={episode_cost:.2f} EUR")
         
-        # Log step-level metrics every 1000 steps
-        if self.step_count % 1000 == 0:
+        # Log step-level metrics every 1000 steps using actual timestep
+        if actual_timestep % 1000 == 0:
             # Get current info if available
             if infos and len(infos) > 0:
                 info = infos[0]
                 
                 # Log step metrics
                 wandb.log({
-                    "step/global_step": self.step_count,
+                    "step/global_step": actual_timestep,
                     "step/battery_soc": info.get('battery_soc_percent', 0),
                     "step/grid_power_kw": info.get('grid_power_kw', 0),
                     "step/cost_eur": info.get('cost_eur', 0),
                     "step/action": info.get('action_name', 'unknown'),
-                }, step=self.step_count)
+                }, step=actual_timestep)
         
         return True

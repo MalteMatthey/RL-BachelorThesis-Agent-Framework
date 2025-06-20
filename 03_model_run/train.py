@@ -3,6 +3,7 @@ Enhanced model training script with modular architecture.
 Provides professional experiment tracking and clean separation of concerns.
 """
 import sys
+import json
 import logging
 from pathlib import Path
 from typing import Dict, Any, Optional
@@ -79,17 +80,25 @@ def main(
         
         data_source = DataSource(features_file)
         logger.info(f"Loaded data with {len(data_source)} timesteps")
-
+        
         # 2. Initialize Experiment Tracker (W&B)
         logger.info("2. Initializing experiment tracker...")
         wandb_config = create_wandb_config(model_params, household_config, data_source)
+        
+        # Check if we should resume an existing W&B run when loading from checkpoint
+        resume_run_id = None
+        if checkpoint_path:
+            resume_run_id = extract_wandb_run_id_from_checkpoint(checkpoint_path)
+            if resume_run_id:
+                logger.info(f"Found existing W&B run ID: {resume_run_id}")
         
         tracker = ExperimentTracker(
             use_wandb=use_wandb,
             project_name="household-battery-rl",
             config=wandb_config,
             tags=["reinforcement-learning", "battery-control", "household-energy"],
-            notes=f"Training {model_params['algorithm']['name']} agent for household battery control"
+            notes=f"Training {model_params['algorithm']['name']} agent for household battery control",
+            resume_run_id=resume_run_id
         )
 
         # 3. Create Environment and Model
@@ -98,16 +107,19 @@ def main(
         log_dir = results_dir / "training_logs"
         log_dir.mkdir(exist_ok=True)
         env = create_environment(data_source, household_config, model_params['environment'], log_dir)
-        model = create_model(env, model_params, checkpoint_path)
+        checkpoint_path_obj = Path(checkpoint_path) if checkpoint_path else None
+        model = create_model(env, model_params, checkpoint_path_obj)
 
         # 4. Initialize and Run Trainer
         logger.info("4. Setting up trainer...")
+        is_resuming = checkpoint_path is not None
         trainer = Trainer(
             model=model,
             env=env,
             config=model_params,
             results_dir=results_dir,
-            tracker=tracker
+            tracker=tracker,
+            is_resuming=is_resuming
         )
         
         logger.info("5. Starting training...")
@@ -141,6 +153,42 @@ def main(
             trainer.cleanup()
         if tracker:
             tracker.finish()
+
+
+def extract_wandb_run_id_from_checkpoint(checkpoint_path: str) -> Optional[str]:
+    """
+    Extract W&B run ID from checkpoint metadata to enable resuming the same run.
+    
+    Args:
+        checkpoint_path: Path to the checkpoint file
+        
+    Returns:
+        W&B run ID if found, None otherwise
+    """
+    try:
+        # Look for training_metadata.json in the results directory
+        # Metadata is at: results/training_metadata.json
+        checkpoint_path_obj = Path(checkpoint_path)
+        
+        # Navigate to results directory (parent of checkpoints)
+        results_dir = checkpoint_path_obj.parent.parent
+        
+        metadata_path = results_dir / "training_metadata.json"
+        
+        if metadata_path.exists():
+            with open(metadata_path, 'r') as f:
+                metadata = json.load(f)
+            wandb_run_id = metadata.get('wandb_run_id')
+            if wandb_run_id:
+                logger.info(f"📁 Found W&B run ID in metadata: {wandb_run_id}")
+                return wandb_run_id
+        else:
+            logger.warning(f"No training metadata found at: {metadata_path}")
+        
+    except Exception as e:
+        logger.warning(f"Could not extract W&B run ID from checkpoint: {e}")
+    
+    return None
 
 
 if __name__ == "__main__":

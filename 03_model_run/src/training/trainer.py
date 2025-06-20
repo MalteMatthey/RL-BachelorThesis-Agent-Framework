@@ -27,7 +27,8 @@ class Trainer:
         env, 
         config: Dict[str, Any], 
         results_dir: Path, 
-        tracker: ExperimentTracker
+        tracker: ExperimentTracker,
+        is_resuming: bool = False
     ):
         """
         Initialize the trainer.
@@ -38,12 +39,14 @@ class Trainer:
             config: Training configuration parameters
             results_dir: Directory to save results and checkpoints
             tracker: Experiment tracker for logging
+            is_resuming: Whether this is resuming from a checkpoint
         """
         self.model = model
         self.env = env
         self.config = config
         self.results_dir = results_dir
         self.tracker = tracker
+        self.is_resuming = is_resuming
 
     def _setup_callbacks(self) -> List:
         """
@@ -70,6 +73,27 @@ class Trainer:
         logger.info(f"Setup {len(callbacks)} training callbacks")
         return callbacks
 
+    def _save_initial_metadata(self):
+        """
+        Saves initial training metadata early in the process to enable resume functionality.
+        This will be overwritten with final results at the end of training.
+        """
+        metadata = {
+            "run_name": self.config['run_name'],
+            "algorithm": self.config['algorithm']['name'],
+            "total_timesteps": self.config['training']['total_timesteps'],
+            "wandb_run_id": self.tracker.id,
+            "wandb_run_url": self.tracker.url,
+            "status": "training_in_progress",
+            "created_at": None  # Will be filled with timestamp if needed
+        }
+        
+        metadata_path = self.results_dir / "training_metadata.json"
+        with open(metadata_path, 'w') as f:
+            json.dump(metadata, f, indent=2)
+        
+        logger.info(f"Initial training metadata saved to: {metadata_path}")
+
     def train(self):
         """
         Starts the model training process.
@@ -84,13 +108,20 @@ class Trainer:
         
         if self.tracker.url:
             logger.info(f"Track progress at: {self.tracker.url}")
+              # Save initial metadata for resume functionality
+        self._save_initial_metadata()
 
         # Start training
+        # When resuming from checkpoint, don't reset timesteps to continue from where we left off
+        reset_timesteps = not self.is_resuming
+        if self.is_resuming:
+            logger.info("🔄 Resuming training - continuing timestep counter from checkpoint")
+        
         self.model.learn(
             total_timesteps=total_timesteps,
             callback=callbacks,
             progress_bar=True,
-            reset_num_timesteps=True
+            reset_num_timesteps=reset_timesteps
         )
         
         logger.info("Training completed successfully!")

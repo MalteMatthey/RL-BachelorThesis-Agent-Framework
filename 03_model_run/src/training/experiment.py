@@ -15,7 +15,8 @@ class ExperimentTracker:
         project_name: str, 
         config: dict, 
         tags: Optional[List[str]] = None, 
-        notes: Optional[str] = None
+        notes: Optional[str] = None,
+        resume_run_id: Optional[str] = None
     ):
         self.use_wandb = use_wandb
         self.run = None
@@ -30,13 +31,23 @@ class ExperimentTracker:
             else:
                 algorithm_name = str(config['algorithm'])
         
-        self.run = wandb.init(
-            project=project_name,
-            config=config,
-            name=f"{config.get('run_name', 'default')}_{algorithm_name}",
-            tags=tags or ["reinforcement-learning", "battery-control", "household-energy"],
-            notes=notes or f"Training {algorithm_name} agent for household battery control"
-        )
+        # Resume existing run or create new one
+        if resume_run_id:
+            print(f"🔄 Resuming W&B run: {resume_run_id}")
+            self.run = wandb.init(
+                project=project_name,
+                id=resume_run_id,
+                resume="must",
+                config=config
+            )
+        else:
+            self.run = wandb.init(
+                project=project_name,
+                config=config,
+                name=f"{config.get('run_name', 'default')}_{algorithm_name}",
+                tags=tags or ["reinforcement-learning", "battery-control", "household-energy"],
+                notes=notes or f"Training {algorithm_name} agent for household battery control"
+            )
 
     def log_artifact(self, model_path: str, name: str, description: str):
         """Log a model artifact to W&B."""

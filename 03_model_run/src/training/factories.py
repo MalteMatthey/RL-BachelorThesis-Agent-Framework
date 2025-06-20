@@ -101,12 +101,29 @@ def create_model(env, model_params: Dict[str, Any], checkpoint_path: Optional[Pa
     
     AlgorithmClass = ALGO_MAP[algo_name]
     
-  # If checkpoint_path is provided, load from checkpoint
+    # If checkpoint_path is provided, load from checkpoint
     if checkpoint_path:
         if not checkpoint_path.exists():
             raise FileNotFoundError(f"Checkpoint file not found: {checkpoint_path}")
         logger.info(f"Loading {algo_name} model from checkpoint: {checkpoint_path}")
         model = AlgorithmClass.load(str(checkpoint_path), env=env)  # type: ignore
+        
+        # Extract step count from checkpoint filename and set it on the model
+        # Filename format: model_checkpoint_XXXXX_steps.zip
+        try:
+            filename = checkpoint_path.stem  # Remove .zip extension
+            parts = filename.split("_")
+            for i, part in enumerate(parts):
+                if part.isdigit() and i + 1 < len(parts) and parts[i + 1] == "steps":
+                    checkpoint_steps = int(part)
+                    model.num_timesteps = checkpoint_steps
+                    logger.info(f"🔄 Set model timestep counter to {checkpoint_steps:,} steps from checkpoint")
+                    break
+            else:
+                logger.warning("Could not extract step count from checkpoint filename")
+        except Exception as e:
+            logger.warning(f"Error extracting step count from checkpoint: {e}")
+        
         logger.info("Successfully loaded model from checkpoint")
         return model
 
