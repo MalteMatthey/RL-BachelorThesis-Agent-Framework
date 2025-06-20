@@ -1,26 +1,30 @@
 """
-Orchestration script for the household battery RL training pipeline.
+Interactive command line tool for the household battery RL training pipeline with B2 cloud sync.
 
 Usage:
-    python start_run.py [run_folder_name] [--no-wandb] [--resume]
+    python start_run.py
 
-Options:
-    run_folder_name: Name of the run folder (default: run_001_initial_minimal_dqn_test)
+The tool will:
+1. Start B2 synchronization to download all run folders
+2. Display available runs for selection
+3. Allow you to choose a run number and set flags
+4. Download results for the selected run
+5. Execute the training pipeline
+
+Interactive flags during run selection:
     --no-wandb: Disable Weights & Biases tracking
-    --resume: Resume training from the latest checkpoint in run_folder/results/checkpoints/
-              When using --resume, feature engineering is skipped and training continues
-              from the latest model_checkpoint_XXXXX_steps.zip file found.
-
-Examples:
-    python start_run.py                           # Run default folder with W&B
-    python start_run.py run_002_ppo_test          # Run specific folder with W&B
-    python start_run.py run_001 --no-wandb        # Run without W&B tracking
-    python start_run.py run_001 --resume          # Resume from latest checkpoint
-    python start_run.py run_001 --resume --no-wandb  # Resume without W&B
+    --resume: Resume training from the latest checkpoint
 """
 import json
 import sys
+import re
+import time
+import threading
 from pathlib import Path
+
+# Add the B2 sync functionality
+sys.path.append(str(Path(__file__).parent / "runs"))
+from b2_sync import B2SyncHandler
 
 # Add the feature engineering directory to the path for clean imports
 sys.path.append(str(Path(__file__).parent / "02_feature_engineering"))
@@ -148,10 +152,155 @@ def run_model_training(run_folder_name: str, use_wandb: bool = True, resume: boo
     else:
         print("Using local model run without W&B tracking.")
         result = train_main(str(run_folder_path), "model_params.json", use_wandb=False, checkpoint_path=checkpoint_path)
-    
     return result
 
-def main(use_wandb: bool = True, run_folder_name: str = DEFAULT_RUN_FOLDER_NAME, resume: bool = False):
+def start_b2_sync_and_wait() -> B2SyncHandler:
+    """
+    Start B2 synchronization and wait for initial sync to complete.
+    
+    Returns:
+        B2SyncHandler: The initialized and started sync handler
+    """
+    print("🌐 Initializing B2 cloud synchronization...")
+    
+    # Initialize B2 sync handler
+    project_root = Path(__file__).parent
+    runs_folder = project_root / "runs"
+    sync_handler = B2SyncHandler(local_runs_folder=str(runs_folder))
+    
+    # Start synchronization in background
+    sync_handler.start_sync()
+    
+    print("⏳ Downloading run folders from B2 cloud storage...")
+    print("   This may take a moment for the initial sync...")
+    
+    # Wait for initial sync to complete with progress updates
+    dots = 0
+    while not sync_handler.is_initial_sync_complete():
+        time.sleep(2)
+        
+        # Show progress dots
+        dots = (dots + 1) % 4
+        progress_text = "   Syncing" + "." * dots + " " * (3 - dots)
+        
+        # Get sync progress
+        progress = sync_handler.get_sync_progress()
+        if progress['remote_runs'] > 0:
+            progress_text += f" [{progress['local_runs']}/{progress['remote_runs']} runs]"
+        
+        print(f"\r{progress_text}", end="", flush=True)
+    
+    print("\r✅ Initial B2 sync completed!" + " " * 30)  # Clear the line
+    return sync_handler
+
+def get_available_runs() -> list:
+    """
+    Get all available run folders in the runs directory.
+    
+    Returns:
+        List of tuples (run_number, full_folder_name) sorted by run number
+    """
+    project_root = Path(__file__).parent
+    runs_folder = project_root / "runs"
+    
+    if not runs_folder.exists():
+        return []
+    
+    runs = []
+    for folder in runs_folder.iterdir():
+        if folder.is_dir() and folder.name.startswith('run_') and folder.name != 'run_recipe':
+            # Extract run number using regex
+            match = re.match(r'run_(\d{3})_(.+)', folder.name)
+            if match:
+                run_number = int(match.group(1))
+                runs.append((run_number, folder.name))
+    
+    # Sort by run number
+    runs.sort(key=lambda x: x[0])
+    return runs
+
+def display_available_runs(runs: list):
+    """
+    Display available runs to the user.
+    
+    Parameters:
+        runs: List of tuples (run_number, full_folder_name)
+    """
+    print("\n" + "="*60)
+    print("AVAILABLE RUNS")
+    print("="*60)
+    
+    if not runs:
+        print("No run folders found.")
+        return
+    
+    for run_number, folder_name in runs:
+        # Extract suffix (everything after run_XXX_)
+        suffix = folder_name[8:]  # Remove "run_XXX_" prefix
+        print(f"  {run_number:3d}: {suffix}")
+    
+    print("="*60)
+
+def get_user_choice(runs: list) -> tuple:
+    """
+    Get user's choice of run number and flags.
+    
+    Parameters:
+        runs: List of available runs
+        
+    Returns:
+        Tuple of (run_folder_name, use_wandb, resume)
+    """
+    if not runs:
+        raise ValueError("No runs available for selection")
+    
+    # Create lookup dictionary
+    run_lookup = {run_number: folder_name for run_number, folder_name in runs}
+    
+    while True:
+        print(f"\nSelect a run number (1-{max(run_lookup.keys())}) and optional flags:")
+        print("Format: <run_number> [--no-wandb] [--resume]")
+        print("Example: 1 --resume")
+        print("Example: 3 --no-wandb")
+        print("Example: 5")
+        
+        user_input = input("\nYour choice: ").strip()
+        
+        if not user_input:
+            print("❌ Please enter a run number.")
+            continue
+        
+        # Parse input
+        parts = user_input.split()
+        
+        try:
+            run_number = int(parts[0])
+        except ValueError:
+            print("❌ Please enter a valid run number.")
+            continue
+        
+        if run_number not in run_lookup:
+            print(f"❌ Run number {run_number} not found. Available: {list(run_lookup.keys())}")
+            continue
+        
+        # Parse flags
+        use_wandb = "--no-wandb" not in parts
+        resume = "--resume" in parts
+        
+        run_folder_name = run_lookup[run_number]
+        
+        # Confirm selection
+        print(f"\n📁 Selected: {run_folder_name}")
+        print(f"🔬 W&B tracking: {'Enabled' if use_wandb else 'Disabled'}")
+        print(f"🔄 Resume mode: {'Enabled' if resume else 'Disabled'}")
+        
+        confirm = input("\nConfirm selection? (y/n): ").strip().lower()
+        if confirm in ['y', 'yes']:
+            return run_folder_name, use_wandb, resume
+        
+        print("Selection cancelled, please choose again.\n")
+
+def run_pipeline(use_wandb: bool = True, run_folder_name: str = DEFAULT_RUN_FOLDER_NAME, resume: bool = False):
     """
     Main orchestration function with W&B support and checkpoint resuming.
     
@@ -212,26 +361,61 @@ def main(use_wandb: bool = True, run_folder_name: str = DEFAULT_RUN_FOLDER_NAME,
             # Show W&B link if available
             if model_result.get('wandb_url'):
                 print(f"  📊 W&B Dashboard: {model_result['wandb_url']}")
-        
         return model_result
         
     except Exception as e:
         print(f"Error in orchestrated run: {e}")
         raise
 
-if __name__ == "__main__":
-    # Check for command line arguments
-    use_wandb = "--no-wandb" not in sys.argv
-    resume = "--resume" in sys.argv
-
-    # Accept run folder name as an argument (first non-flag argument)
-    run_folder_name = None
-    for arg in sys.argv[1:]:
-        if not arg.startswith("--"):
-            run_folder_name = arg
-            break
-    if run_folder_name is None:
-        run_folder_name = DEFAULT_RUN_FOLDER_NAME
+def main():
+    """
+    Interactive command line tool main function.
+    Handles B2 sync, run selection, and pipeline execution.
+    """
+    print("🚀 Household Battery RL Training Pipeline")
+    print("=========================================")
     
-    main(use_wandb=use_wandb, run_folder_name=run_folder_name, resume=resume)
-    print("All pipeline steps completed successfully!")
+    # Start B2 sync and wait for completion
+    sync_handler = start_b2_sync_and_wait()
+    
+    try:
+        # Get available runs
+        runs = get_available_runs()
+        
+        if not runs:
+            print("❌ No runs found after B2 sync. Please check your B2 configuration.")
+            return
+        
+        # Display available runs
+        display_available_runs(runs)
+        
+        # Get user selection
+        run_folder_name, use_wandb, resume = get_user_choice(runs)
+        
+        # Download results for the selected run
+        print(f"\n📥 Downloading results for {run_folder_name}...")
+        success = sync_handler.download_results_for_run(run_folder_name)
+        
+        if success:
+            print("✅ Results download completed!")
+        else:
+            print("⚠️  Results download failed or no results found, continuing anyway...")
+        
+        # Execute the pipeline
+        print(f"\n🔥 Starting pipeline execution for {run_folder_name}")
+        model_result = run_pipeline(use_wandb=use_wandb, run_folder_name=run_folder_name, resume=resume)
+        
+        print("\n✅ All pipeline steps completed successfully!")
+        
+    except KeyboardInterrupt:
+        print("\n\n❌ Pipeline interrupted by user.")
+    except Exception as e:
+        print(f"\n❌ Pipeline failed: {e}")
+        raise
+    finally:
+        # Stop B2 sync
+        print("\n🛑 Stopping B2 synchronization...")
+        sync_handler.stop_sync()
+
+if __name__ == "__main__":
+    main()

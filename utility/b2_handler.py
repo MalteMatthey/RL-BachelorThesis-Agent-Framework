@@ -1,5 +1,6 @@
 import os
 import hashlib
+import logging
 from typing import Union, Optional
 from pathlib import Path
 from dotenv import load_dotenv
@@ -16,13 +17,21 @@ class B2Handler:
     Backblaze B2 handler that connects to a bucket
     and provides methods to download and upload files.
     """
-
     def __init__(
         self,
         key_id: Optional[str] = None,
         app_key: Optional[str] = None,
-        bucket_name: Optional[str] = None
+        bucket_name: Optional[str] = None,
+        quiet: bool = True
     ):
+        self.logger = logging.getLogger('B2Handler')
+        
+        # Set logging level based on quiet mode
+        if quiet:
+            self.logger.setLevel(logging.ERROR)
+        else:
+            self.logger.setLevel(logging.INFO)
+        
         # Load credentials and bucket name from parameters or environment
         self.key_id = key_id or os.getenv("B2_KEY_ID")
         self.app_key = app_key or os.getenv("B2_APPLICATION_KEY")
@@ -41,10 +50,10 @@ class B2Handler:
         # Retrieve the specified bucket
         try:
             self.bucket = self.api.get_bucket_by_name(self.bucket_name)
-            print(f"[B2Handler] Connected to bucket: {self.bucket_name}")
+            self.logger.info(f"Connected to bucket: {self.bucket_name}")
         except NonExistentBucket:
             raise ValueError(f"Bucket '{self.bucket_name}' does not exist")
-
+        
     def download_file(self, file_name: str, dest_path: Union[str, Path]) -> None:
         """
         Download a file from the B2 bucket and save it to a local path.
@@ -57,11 +66,11 @@ class B2Handler:
             download_version = self.bucket.download_file_by_name(file_name)
             with open(dest_path, "wb") as local_file:
                 download_version.save(local_file)
-            print(f"[B2Handler] Successfully downloaded '{file_name}' to '{dest_path}'")
+            self.logger.info(f"Successfully downloaded '{file_name}' to '{dest_path}'")
         except FileNotPresent:
-            print(f"[B2Handler] File not found in bucket: {file_name}")
+            self.logger.warning(f"File not found in bucket: {file_name}")
         except Exception as e:
-            print(f"[B2Handler] Error downloading '{file_name}': {e}")
+            self.logger.error(f"Error downloading '{file_name}': {e}")
 
     def upload_file(self, local_path: Union[str, Path], file_name: Optional[str] = None) -> None:
         """
@@ -72,9 +81,8 @@ class B2Handler:
         - file_name: name to give the file in the B2 bucket (defaults to the local filename)
         """
         local_path = Path(local_path)
-        
         if not local_path.exists():
-            print(f"[B2Handler] Local file does not exist: {local_path}")
+            self.logger.error(f"Local file does not exist: {local_path}")
             return
         
         # Use the local filename if no remote filename is specified
@@ -88,9 +96,9 @@ class B2Handler:
                     remote_file_name,
                     content_type=None  # Let B2 auto-detect content type
                 )
-            print(f"[B2Handler] Successfully uploaded '{local_path}' as '{remote_file_name}'")
+            self.logger.info(f"Successfully uploaded '{local_path}' as '{remote_file_name}'")
         except Exception as e:
-            print(f"[B2Handler] Error uploading '{local_path}': {e}")
+            self.logger.error(f"Error uploading '{local_path}': {e}")
 
     def upload_folder(self, local_folder: Union[str, Path], remote_folder_prefix: str = "") -> None:
         """
@@ -101,12 +109,11 @@ class B2Handler:
         - remote_folder_prefix: prefix to add to all files in B2 (e.g., "data/" or "household_2_001/")
         """
         local_folder = Path(local_folder)
-        
         if not local_folder.exists() or not local_folder.is_dir():
-            print(f"[B2Handler] Local folder does not exist or is not a directory: {local_folder}")
+            self.logger.error(f"Local folder does not exist or is not a directory: {local_folder}")
             return
         
-        print(f"[B2Handler] Starting folder upload: {local_folder} -> {remote_folder_prefix}")
+        self.logger.info(f"Starting folder upload: {local_folder} -> {remote_folder_prefix}")
         
         uploaded_count = 0
         try:
@@ -118,7 +125,7 @@ class B2Handler:
                       # Construct B2 file name with folder prefix
                     b2_file_name = remote_folder_prefix + str(relative_path).replace("\\", "/")
                     
-                    print(f"[B2Handler] Uploading {file_path.name} -> {b2_file_name}")
+                    self.logger.debug(f"Uploading {file_path.name} -> {b2_file_name}")
                     
                     # Use upload_bytes method which is more reliable
                     with open(file_path, "rb") as local_file:
@@ -130,10 +137,10 @@ class B2Handler:
                         )
                     uploaded_count += 1
             
-            print(f"[B2Handler] Successfully uploaded {uploaded_count} files from folder {local_folder}")
+            self.logger.info(f"Successfully uploaded {uploaded_count} files from folder {local_folder}")
             
         except Exception as e:
-            print(f"[B2Handler] Error uploading folder {local_folder}: {e}")
+            self.logger.error(f"Error uploading folder {local_folder}: {e}")
 
     def list_files(self, folder_prefix: str = "") -> list:
         """
@@ -151,7 +158,7 @@ class B2Handler:
             # print(f"[B2Handler] Found {len(file_names)} files with prefix '{folder_prefix}'")
             return file_names
         except Exception as e:
-            print(f"[B2Handler] Error listing files with prefix '{folder_prefix}': {e}")
+            self.logger.error(f"Error listing files with prefix '{folder_prefix}': {e}")
             return []
     
     def download_folder(self, remote_folder_prefix: str, local_folder: Union[str, Path]) -> None:
@@ -163,11 +170,10 @@ class B2Handler:
         - local_folder: local filesystem path where the folder will be downloaded
         """
         local_folder = Path(local_folder)
-        
         # Create local folder if it doesn't exist
         local_folder.mkdir(parents=True, exist_ok=True)
         
-        print(f"[B2Handler] Starting folder download: {remote_folder_prefix} -> {local_folder}")
+        self.logger.info(f"Starting folder download: {remote_folder_prefix} -> {local_folder}")
         
         try:
             # List all files with the folder prefix
@@ -175,7 +181,7 @@ class B2Handler:
             file_names = [file_version.file_name for file_version, _ in file_versions]
             
             if not file_names:
-                print(f"[B2Handler] No files found with prefix '{remote_folder_prefix}'")
+                self.logger.info(f"No files found with prefix '{remote_folder_prefix}'")
                 return
             
             downloaded_count = 0
@@ -191,11 +197,10 @@ class B2Handler:
                     relative_path = file_name[len(remote_folder_prefix):]
                 
                 local_file_path = local_folder / relative_path.replace('/', os.sep)
-                
                 # Create parent directories if they don't exist
                 local_file_path.parent.mkdir(parents=True, exist_ok=True)
                 
-                print(f"[B2Handler] Downloading {file_name} -> {local_file_path}")
+                self.logger.debug(f"Downloading {file_name} -> {local_file_path}")
                 
                 # Download the file
                 try:
@@ -204,12 +209,12 @@ class B2Handler:
                         download_version.save(local_file)
                     downloaded_count += 1
                 except Exception as e:
-                    print(f"[B2Handler] Error downloading '{file_name}': {e}")
+                    self.logger.error(f"Error downloading '{file_name}': {e}")
             
-            print(f"[B2Handler] Successfully downloaded {downloaded_count} files to folder {local_folder}")
+            self.logger.info(f"Successfully downloaded {downloaded_count} files to folder {local_folder}")
             
         except Exception as e:
-            print(f"[B2Handler] Error downloading folder '{remote_folder_prefix}': {e}")
+            self.logger.error(f"Error downloading folder '{remote_folder_prefix}': {e}")
     
     def get_file_info(self, file_name: str) -> Optional[dict]:
         """
@@ -233,7 +238,7 @@ class B2Handler:
                     }
             return None
         except Exception as e:
-            print(f"[B2Handler] Error getting file info for '{file_name}': {e}")
+            self.logger.error(f"Error getting file info for '{file_name}': {e}")
             return None
 
     def calculate_file_sha1(self, file_path: Union[str, Path]) -> str:
@@ -256,9 +261,8 @@ class B2Handler:
         - True if file was uploaded, False if skipped (same content)
         """
         local_path = Path(local_path)
-        
         if not local_path.exists():
-            print(f"[B2Handler] Local file does not exist: {local_path}")
+            self.logger.error(f"Local file does not exist: {local_path}")
             return False
         
         # Use the local filename if no remote filename is specified
@@ -277,7 +281,6 @@ class B2Handler:
             if remote_info:
                 # File exists, delete old versions first
                 self._delete_all_file_versions(remote_file_name)
-            
             # Upload the new version
             with open(local_path, "rb") as local_file:
                 file_contents = local_file.read()
@@ -286,10 +289,10 @@ class B2Handler:
                     remote_file_name,
                     content_type=None  # Let B2 auto-detect content type
                 )
-            print(f"[B2Handler] Uploaded '{local_path}' as '{remote_file_name}' (content changed)")
+            self.logger.info(f"Uploaded '{local_path}' as '{remote_file_name}' (content changed)")
             return True
         except Exception as e:
-            print(f"[B2Handler] Error uploading '{local_path}': {e}")
+            self.logger.error(f"Error uploading '{local_path}': {e}")
             return False
     
     def _delete_all_file_versions(self, file_name: str) -> None:
@@ -297,14 +300,13 @@ class B2Handler:
         try:
             # List all versions of this file
             file_versions = self.bucket.ls(folder_to_list="", recursive=True)
-            
             for file_version, _ in file_versions:
                 if file_version.file_name == file_name:
                     try:
                         self.bucket.delete_file_version(file_version.id_, file_version.file_name)
-                        print(f"[B2Handler] Deleted version {file_version.id_} of {file_name}")
+                        self.logger.info(f"Deleted version {file_version.id_} of {file_name}")
                     except Exception as e:
-                        print(f"[B2Handler] Error deleting version {file_version.id_}: {e}")
+                        self.logger.error(f"Error deleting version {file_version.id_}: {e}")
                         
         except Exception as e:
-            print(f"[B2Handler] Error listing file versions for {file_name}: {e}")
+            self.logger.error(f"Error listing file versions for {file_name}: {e}")
