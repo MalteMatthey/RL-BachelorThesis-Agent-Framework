@@ -166,7 +166,7 @@ def start_b2_sync_and_wait() -> B2SyncHandler:
     # Initialize B2 sync handler
     project_root = Path(__file__).parent
     runs_folder = project_root / "runs"
-    sync_handler = B2SyncHandler(local_runs_folder=str(runs_folder))
+    sync_handler = B2SyncHandler(local_runs_folder=str(runs_folder), quiet=True)
     
     # Start synchronization in background
     sync_handler.start_sync()
