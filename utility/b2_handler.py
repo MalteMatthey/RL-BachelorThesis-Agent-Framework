@@ -1,4 +1,5 @@
 import os
+import hashlib
 from typing import Union, Optional
 from pathlib import Path
 from dotenv import load_dotenv
@@ -147,7 +148,7 @@ class B2Handler:
         try:
             file_versions = self.bucket.ls(folder_to_list=folder_prefix, recursive=True)
             file_names = [file_version.file_name for file_version, _ in file_versions]
-            print(f"[B2Handler] Found {len(file_names)} files with prefix '{folder_prefix}'")
+            # print(f"[B2Handler] Found {len(file_names)} files with prefix '{folder_prefix}'")
             return file_names
         except Exception as e:
             print(f"[B2Handler] Error listing files with prefix '{folder_prefix}': {e}")
@@ -209,3 +210,101 @@ class B2Handler:
             
         except Exception as e:
             print(f"[B2Handler] Error downloading folder '{remote_folder_prefix}': {e}")
+    
+    def get_file_info(self, file_name: str) -> Optional[dict]:
+        """
+        Get file information including content SHA1 hash from B2.
+        
+        Parameters:
+        - file_name: the name of the file in the B2 bucket
+        
+        Returns:
+        - Dictionary with file info (size, sha1, etc.) or None if file doesn't exist
+        """
+        try:
+            file_versions = list(self.bucket.ls(folder_to_list="", recursive=True))
+            for file_version, _ in file_versions:
+                if file_version.file_name == file_name:
+                    return {
+                        'file_name': file_version.file_name,
+                        'size': file_version.size,
+                        'sha1': file_version.content_sha1,
+                        'upload_timestamp': file_version.upload_timestamp
+                    }
+            return None
+        except Exception as e:
+            print(f"[B2Handler] Error getting file info for '{file_name}': {e}")
+            return None
+
+    def calculate_file_sha1(self, file_path: Union[str, Path]) -> str:
+        """Calculate SHA1 hash of a local file."""
+        sha1_hash = hashlib.sha1()
+        with open(file_path, "rb") as f:
+            for chunk in iter(lambda: f.read(4096), b""):
+                sha1_hash.update(chunk)
+        return sha1_hash.hexdigest()
+
+    def upload_file_if_changed(self, local_path: Union[str, Path], file_name: Optional[str] = None) -> bool:
+        """
+        Upload a file only if its content has changed compared to the version in B2.
+        
+        Parameters:
+        - local_path: local filesystem path of the file to upload
+        - file_name: name to give the file in the B2 bucket (defaults to the local filename)
+        
+        Returns:
+        - True if file was uploaded, False if skipped (same content)
+        """
+        local_path = Path(local_path)
+        
+        if not local_path.exists():
+            print(f"[B2Handler] Local file does not exist: {local_path}")
+            return False
+        
+        # Use the local filename if no remote filename is specified
+        remote_file_name = file_name or local_path.name
+        
+        # Calculate local file hash
+        local_sha1 = self.calculate_file_sha1(local_path)
+        
+        # Check if file exists in B2 and compare hashes
+        remote_info = self.get_file_info(remote_file_name)
+        if remote_info and remote_info['sha1'] == local_sha1:
+            # File content is the same, skip upload
+            return False
+        try:
+            # File is different or doesn't exist, overwrite it
+            if remote_info:
+                # File exists, delete old versions first
+                self._delete_all_file_versions(remote_file_name)
+            
+            # Upload the new version
+            with open(local_path, "rb") as local_file:
+                file_contents = local_file.read()
+                self.bucket.upload_bytes(
+                    file_contents,
+                    remote_file_name,
+                    content_type=None  # Let B2 auto-detect content type
+                )
+            print(f"[B2Handler] Uploaded '{local_path}' as '{remote_file_name}' (content changed)")
+            return True
+        except Exception as e:
+            print(f"[B2Handler] Error uploading '{local_path}': {e}")
+            return False
+    
+    def _delete_all_file_versions(self, file_name: str) -> None:
+        """Delete all versions of a file in B2"""
+        try:
+            # List all versions of this file
+            file_versions = self.bucket.ls(folder_to_list="", recursive=True)
+            
+            for file_version, _ in file_versions:
+                if file_version.file_name == file_name:
+                    try:
+                        self.bucket.delete_file_version(file_version.id_, file_version.file_name)
+                        print(f"[B2Handler] Deleted version {file_version.id_} of {file_name}")
+                    except Exception as e:
+                        print(f"[B2Handler] Error deleting version {file_version.id_}: {e}")
+                        
+        except Exception as e:
+            print(f"[B2Handler] Error listing file versions for {file_name}: {e}")

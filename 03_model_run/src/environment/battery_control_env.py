@@ -173,6 +173,7 @@ class BatteryControlEnv(gym.Env):
         self.episode_stats['total_reward'] += reward
         
         return reward
+    
     def _take_action(self, action, pv_power_kw: Optional[float] = None, load_power_kw: Optional[float] = None) -> Tuple[float, float]:
         """
         Execute the specified action on the battery.
@@ -194,6 +195,7 @@ class BatteryControlEnv(gym.Env):
             return self._take_continuous_action(action, duration_h)
         else:
             raise ValueError(f"Unknown action type: {self.action_type}")
+    
     def _take_discrete_action(self, action_idx: int, duration_h: float, 
                             pv_power_kw: Optional[float] = None, load_power_kw: Optional[float] = None) -> Tuple[float, float]:
         """Handle discrete actions."""

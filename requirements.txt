@@ -10,3 +10,4 @@ gymnasium
 stable-baselines3[extra]
 torch
 wandb
+watchdog
