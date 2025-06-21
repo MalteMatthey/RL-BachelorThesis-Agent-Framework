@@ -189,9 +189,9 @@ def run_rule_based_simulation(
             'type': action_space_type,
             'idle_threshold': 0.05
         },
-        'episode_config': {
-            'episode_type': 'yearly',
-            'timestep_duration_minutes': 15
+        'episode_management': {
+            'mode': 'random',
+            'duration_steps': 'max'
         }
     }
     

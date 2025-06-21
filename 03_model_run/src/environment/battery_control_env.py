@@ -41,11 +41,35 @@ class BatteryControlEnv(gym.Env):
         self.battery = battery
         self.config = config
         
+        # Episode management configuration
+        self.total_data_steps = len(data_source)
+        episode_config = config.get('episode_management', {})
+        
+        # Get desired episode length from config, default to 1 year
+        # If 'max', use the entire dataset
+        duration_steps = episode_config.get('duration_steps', 365 * 24 * 4)
+        if isinstance(duration_steps, str) and duration_steps.lower() == 'max':
+            self.episode_length = self.total_data_steps
+        else:
+            self.episode_length = int(duration_steps)
+        
+        # Get episode mode from config
+        self.episode_mode = episode_config.get('mode', 'random')
+        
+        # Ensure the episode is not longer than the available data
+        if self.episode_length > self.total_data_steps:
+            raise ValueError(
+                f"Configured episode_length ({self.episode_length}) is greater "
+                f"than the total available data steps ({self.total_data_steps})."
+            )
+        
+        # For sequential evaluation mode
+        self._next_sequential_start_step = 0
+        
         # Environment state
         self.current_step = 0
-        self.episode_length = len(data_source)  # Full year episode
-        self.start_step = 0  # For potential random start
-          # Action space configuration
+        self.start_step = 0
+        # Action space configuration
         action_config = config.get('action_space', {})
         self.action_type = action_config.get('type', 'discrete')
         
@@ -107,7 +131,9 @@ class BatteryControlEnv(gym.Env):
         action_count = len(self.actions) if self.action_type == 'discrete' else 'continuous'
         logger.info(f"Environment initialized: {obs_dim}D observation space, "
                    f"{action_count} {self.action_type} actions, "
-                   f"episode length: {self.episode_length} steps")
+                   f"Total data steps: {self.total_data_steps}, "
+                   f"Episode length: {self.episode_length} steps, "
+                   f"Episode mode: '{self.episode_mode}'")
 
     def _get_observation(self) -> np.ndarray:
         """
@@ -360,7 +386,8 @@ class BatteryControlEnv(gym.Env):
         self.current_step += 1
         
         # 8. Check if the episode has concluded.
-        terminated = self.current_step >= self.episode_length
+        steps_taken = self.current_step - self.start_step
+        terminated = steps_taken >= self.episode_length
         truncated = False  # We don't truncate episodes early.
         
         # 9. Get the observation for the NEXT timestep (t+1).
@@ -403,6 +430,9 @@ class BatteryControlEnv(gym.Env):
         """
         Reset the environment to an initial state.
         
+        In 'random' mode, it picks a random starting point for the episode.
+        In 'sequential' mode, it iterates through the dataset in contiguous blocks.
+        
         Args:
             seed: Random seed for reproducibility
             options: Additional options
@@ -414,9 +444,26 @@ class BatteryControlEnv(gym.Env):
         super().reset(seed=seed)
         
         # Reset environment state
-        self.current_step = 0
-        self.start_step = 0
+        if self.episode_mode == 'random':
+            # For training: sample a random start point
+            max_start_step = self.total_data_steps - self.episode_length
+            # Use the environment's random number generator for reproducibility
+            self.start_step = self.np_random.integers(0, max_start_step + 1)
         
+        elif self.episode_mode == 'sequential':
+            # For evaluation: iterate through the data sequentially
+            self.start_step = self._next_sequential_start_step
+            # Update the next start for the subsequent reset
+            self._next_sequential_start_step += self.episode_length
+            # If we run out of data, loop back to the beginning
+            if self._next_sequential_start_step > self.total_data_steps - self.episode_length:
+                self._next_sequential_start_step = 0
+        else:
+            # Default to starting at the beginning
+            self.start_step = 0
+
+        self.current_step = self.start_step
+
         # Reset battery
         self.battery.reset()
 
@@ -431,12 +478,16 @@ class BatteryControlEnv(gym.Env):
         initial_obs = self._get_observation()
         # Prepare info
         info: Dict[str, Any] = {
-            'step': self.current_step,
+            'start_step': self.start_step,
+            'current_step': self.current_step,
             'battery_soc_percent': self.battery.get_soc_percent(),
             'episode_length': self.episode_length
         }
         
-        logger.info(f"Environment reset. Episode length: {self.episode_length} steps")
+        logger.info(
+            f"Environment reset. Episode starts at step {self.start_step}, "
+            f"length: {self.episode_length} steps"
+        )
         
         return initial_obs, info
     
@@ -454,4 +505,3 @@ class BatteryControlEnv(gym.Env):
             return self.actions.copy()
         else:
             return ['continuous: -1.0=max_discharge, 0.0=idle, +1.0=max_charge']
-        

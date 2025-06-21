@@ -55,9 +55,9 @@ def create_run_config(sweep_run_folder: Path, sweep_config: dict):
                     "charge_surplus", "discharge_to_load"
                 ]
             },
-            "episode_config": {
-                "episode_type": "yearly",
-                "timestep_duration_minutes": 15
+            'episode_management': {
+                'mode': 'random',
+                'duration_steps': 'max'
             }
         }
     }
