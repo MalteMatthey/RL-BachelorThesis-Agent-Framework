@@ -136,7 +136,7 @@ def load_household_config(data_folder_path: Path) -> dict:
     
     return household_config
 
-def main(data_folder_name: str = None, run_folder_name: str = None):
+def main(data_folder_name: str = None, run_folder_name: str = None, standardize: bool = False, split: dict = {}) -> pd.DataFrame:
     """
     Main function that:
     1. Ensures the data folder exists (downloads from B2 if needed)
@@ -191,20 +191,23 @@ def main(data_folder_name: str = None, run_folder_name: str = None):
         # Initialize and run feature pipeline
         print("Running feature engineering pipeline...")
         pipeline = FeaturePipeline(config, household_config)
-        processed_df = pipeline.run(df)
+        train_df, val_df, test_df = pipeline.run(df, standardize, split)
         
-        print(f"Feature engineering completed. Final DataFrame shape: {processed_df.shape}")
-        # print("Final DataFrame columns:", list(processed_df.columns))
+        print(f"Feature engineering completed. Train: {train_df.shape}, Val: {val_df.shape}, Test: {test_df.shape}")
 
-        # save to parquet file in the run folder
+        # save to parquet files in the run folder
         project_root = Path(__file__).parent.parent
         run_folder_path = project_root / "runs" / run_folder_name
-        output_file = run_folder_path / "processed_features.parquet"
-        print(f"Saving processed DataFrame to: {output_file}")
-        processed_df.to_parquet(output_file, index=False, engine='pyarrow')
-        print("Processed DataFrame saved successfully.")
+        output_train = run_folder_path / "processed_features_train.parquet"
+        output_val = run_folder_path / "processed_features_val.parquet"
+        output_test = run_folder_path / "processed_features_test.parquet"
+        print(f"Saving processed DataFrames to: {output_train}, {output_val}, {output_test}")
+        train_df.to_parquet(output_train, index=False, engine='pyarrow')
+        val_df.to_parquet(output_val, index=False, engine='pyarrow')
+        test_df.to_parquet(output_test, index=False, engine='pyarrow')
+        print("Processed DataFrames saved successfully.")
         
-        return processed_df
+        return train_df, val_df, test_df
         
     except Exception as e:
         print(f"Error in main pipeline: {e}")

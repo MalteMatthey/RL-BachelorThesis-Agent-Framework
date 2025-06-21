@@ -35,6 +35,8 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+SET_PARQUET_NAME = "processed_features.parquet_train"
+
 
 class RuleBasedAgent:
     """
@@ -197,7 +199,7 @@ def run_rule_based_simulation(
     logger.info(f"Using rule-based environment config: {action_space_type} action space")
     
     # Load data
-    features_file = run_path / "processed_features.parquet"
+    features_file = run_path / SET_PARQUET_NAME
     
     if not features_file.exists():
         raise FileNotFoundError(f"No features file found in {run_path}")

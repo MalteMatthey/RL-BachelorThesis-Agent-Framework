@@ -71,7 +71,7 @@ def main(
         validate_config_compatibility(model_params, household_config)
         
         # Load data
-        features_file = run_path / "processed_features.parquet"
+        features_file = run_path / "processed_features_train.parquet"
         if not features_file.exists():
             features_file = run_path / "features.parquet"
         

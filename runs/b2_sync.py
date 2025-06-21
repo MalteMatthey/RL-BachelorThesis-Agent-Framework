@@ -426,6 +426,40 @@ class B2SyncHandler:
         folder_name = folder_path.name
         
         try:
+            # If folder already exists in B2, check for conflicts before uploading
+            if folder_name in remote_folders:
+                # Before uploading, check for conflicts to avoid overwriting remote changes.
+                # A conflict exists if the remote has files that the local copy doesn't,
+                # indicating that another device has synced changes.
+                remote_files_list = self.b2_handler.list_files(f"{self.remote_runs_prefix}{folder_name}/")
+                remote_file_names = {f[len(f"{self.remote_runs_prefix}{folder_name}/"):] 
+                                     for f in remote_files_list if not f.endswith('/') and 'results' not in f.lower()}
+                
+                local_files_list = []
+                for file_path in folder_path.rglob("*"):
+                    if file_path.is_file() and 'results' not in str(file_path).lower():
+                        rel_path = file_path.relative_to(folder_path)
+                        local_files_list.append(str(rel_path).replace(os.sep, '/'))
+                local_file_names = set(local_files_list)
+
+                # If remote has files that we don't, our local state is stale. Download, don't upload.
+                if remote_file_names - local_file_names:
+                    self.logger.warning(
+                        f"Conflict detected for '{folder_name}'. Remote has files not present locally. "
+                        "Local changes will not be uploaded. Syncing from remote to get the latest version."
+                    )
+                    self._download_run_folder(folder_name, exclude_results=True)
+                else:
+                    # No obvious conflict, proceed with uploading local changes.
+                    self.logger.info(f"Folder '{folder_name}' exists in B2, uploading file updates.")
+                    self._upload_folder_to_b2(folder_path)
+                
+                # Remove from processing queue
+                if folder_name in self.local_folder_states:
+                    del self.local_folder_states[folder_name]
+                return
+
+            # --- Logic for NEW folders that are not in B2 ---
             # Parse run number and suffix
             parts = folder_name.split('_', 2)
             if len(parts) < 2 or parts[0] != 'run':
@@ -470,25 +504,15 @@ class B2SyncHandler:
                 next_number += 1
             
             # Determine correct folder name - enforce sequential indexing
-            correct_name = None
+            correct_name = folder_name
             
-            # Check if this exact folder already exists in remote
-            if folder_name in remote_folders:
-                # Exact same name exists, check contents
-                if self._folders_content_different(folder_path, folder_name):
-                    # Contents different, assign next available number
-                    correct_name = f"run_{next_number:03d}" + (f"_{suffix}" if suffix else "")
-                else:
-                    # Same contents, keep as is
-                    correct_name = folder_name
+            # Folder doesn't exist in remote, apply naming logic
+            if run_number <= len(existing_numbers) + 1 and run_number not in existing_numbers:
+                # Use the requested number if it's reasonable and available
+                correct_name = folder_name
             else:
-                # Folder doesn't exist in remote
-                if run_number <= len(existing_numbers) + 1 and run_number not in existing_numbers:
-                    # Use the requested number if it's reasonable and available
-                    correct_name = folder_name
-                else:
-                    # Use next available sequential number for high indices
-                    correct_name = f"run_{next_number:03d}" + (f"_{suffix}" if suffix else "")
+                # Use next available sequential number for high indices or conflicts
+                correct_name = f"run_{next_number:03d}" + (f"_{suffix}" if suffix else "")
                     
             # Rename folder if needed
             if correct_name != folder_name:

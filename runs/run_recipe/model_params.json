@@ -2,6 +2,17 @@
   "run_name": "RecipeRun",
   "data_folder_name": "estonia2023_household_id_2_001",
   "_comment": "Describe what this run is for, e.g., 'DQN training with 3-layer MLP policy'",
+  "standardize_features": true,
+  "split": {
+    "_comment": "Data splitting configuration. The rest of the data will be used for training",
+    "validation_sets": [
+      {"start": "2023-07-01T00:00:00Z", "end": "2023-07-31T23:59:59Z"},
+      {"start": "2023-09-01T00:00:00Z", "end": "2023-09-30T23:59:59Z"}
+    ],
+    "test_sets": [
+      {"start": "2023-08-01T00:00:00Z", "end": "2023-08-31T23:59:59Z"}
+    ]
+  },
   "algorithm": {
     "name": "DQN",
     "_comment": "The RL algorithm to use from Stable-Baselines3"

@@ -19,7 +19,6 @@ import json
 import sys
 import re
 import time
-import threading
 from pathlib import Path
 
 # Add the B2 sync functionality
@@ -58,22 +57,6 @@ def load_model_params(run_folder_name: str) -> dict:
     
     return model_params
 
-def run_feature_engineering(run_folder_name: str, data_folder_name: str):
-    """
-    Execute the feature engineering pipeline with the specified parameters
-    
-    Parameters:
-    - run_folder_name: Name of the run folder containing configurations
-    - data_folder_name: Name of the data folder to process
-    """
-    print(f"Starting feature engineering with run folder: {run_folder_name}")
-    print(f"Data folder: {data_folder_name}")
-    
-    # Call the feature engineering main function directly
-    result = feature_engineering_main(data_folder_name=data_folder_name, run_folder_name=run_folder_name)
-    
-    return result
-
 def find_latest_checkpoint(run_folder_name: str) -> str:
     """
     Find the latest checkpoint in the run folder's checkpoints directory.
@@ -102,11 +85,9 @@ def find_latest_checkpoint(run_folder_name: str) -> str:
     # Sort by step number (extract number from filename)
     def extract_steps(filepath: Path) -> int:
         # Extract number from "model_checkpoint_XXXXX_steps.zip"
-        filename = filepath.stem  # Remove .zip extension
-        parts = filename.split("_")
-        for i, part in enumerate(parts):
-            if part.isdigit() and i + 1 < len(parts) and parts[i + 1] == "steps":
-                return int(part)
+        match = re.search(r"model_checkpoint_(\d+)_steps", filepath.name)
+        if match:
+            return int(match.group(1))
         return 0
     
     latest_checkpoint = max(checkpoint_files, key=extract_steps)
@@ -322,6 +303,16 @@ def run_pipeline(use_wandb: bool = True, run_folder_name: str = DEFAULT_RUN_FOLD
         if not data_folder_name:
             raise ValueError("data_folder_name not found in model parameters")
         
+        standardize = model_params.get("standardize_features", False)
+        if standardize:
+            print("Standardizing features as per configuration")
+        else:
+            print("Skipping feature standardization as per configuration or default")
+        
+        split = model_params.get("split")
+        if not split:
+            raise ValueError("Split configuration not found in model parameters")
+        
         print(f"Run name: {model_params.get('run_name', 'No name provided')}")
         print(f"Data folder: {data_folder_name}")
           # Skip feature engineering if resuming (features should already exist)
@@ -330,8 +321,8 @@ def run_pipeline(use_wandb: bool = True, run_folder_name: str = DEFAULT_RUN_FOLD
             print("\n" + "="*50)
             print("STARTING FEATURE ENGINEERING")
             print("="*50)
-            
-            run_feature_engineering(run_folder_name, data_folder_name)
+            print(f"Run folder: {run_folder_name}; Data folder: {data_folder_name}")
+            feature_engineering_main(data_folder_name=data_folder_name, run_folder_name=run_folder_name, standardize=standardize, split=split)
             print("\n" + "="*50)
             print("FEATURE ENGINEERING COMPLETED")
             print("="*50)
@@ -403,7 +394,7 @@ def main():
         
         # Execute the pipeline
         print(f"\n🔥 Starting pipeline execution for {run_folder_name}")
-        model_result = run_pipeline(use_wandb=use_wandb, run_folder_name=run_folder_name, resume=resume)
+        run_pipeline(use_wandb=use_wandb, run_folder_name=run_folder_name, resume=resume)
         
         print("\n✅ All pipeline steps completed successfully!")
         
