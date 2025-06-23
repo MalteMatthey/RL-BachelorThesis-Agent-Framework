@@ -40,28 +40,36 @@ class BatteryControlEnv(gym.Env):
         self.data_source = data_source
         self.battery = battery
         self.config = config
-        
         # Episode management configuration
         self.total_data_steps = len(data_source)
         episode_config = config.get('episode_management', {})
         
-        # Get desired episode length from config, default to 1 year
-        # If 'max', use the entire dataset
-        duration_steps = episode_config.get('duration_steps', 365 * 24 * 4)
-        if isinstance(duration_steps, str) and duration_steps.lower() == 'max':
-            self.episode_length = self.total_data_steps
+        # Handle validation datasets with 0 data (skip validation)
+        if self.total_data_steps == 0:
+            logger.warning("Dataset is empty (0 data points). This environment cannot be used for training or evaluation.")
+            self.episode_length = 0
+            self.episode_mode = 'skip'
+            self._is_empty_dataset = True
         else:
-            self.episode_length = int(duration_steps)
-        
-        # Get episode mode from config
-        self.episode_mode = episode_config.get('mode', 'random')
-        
-        # Ensure the episode is not longer than the available data
-        if self.episode_length > self.total_data_steps:
-            raise ValueError(
-                f"Configured episode_length ({self.episode_length}) is greater "
-                f"than the total available data steps ({self.total_data_steps})."
-            )
+            self._is_empty_dataset = False
+            
+            # Get desired episode length from config, default to 1 year
+            # If 'max', use the entire dataset
+            duration_steps = episode_config.get('duration_steps', 365 * 24 * 4)
+            if isinstance(duration_steps, str) and duration_steps.lower() == 'max':
+                self.episode_length = self.total_data_steps
+            else:
+                self.episode_length = int(duration_steps)
+            
+            # Get episode mode from config
+            self.episode_mode = episode_config.get('mode', 'random')
+            
+            # Ensure the episode is not longer than the available data
+            if self.episode_length > self.total_data_steps:
+                raise ValueError(
+                    f"Configured episode_length ({self.episode_length}) is greater "
+                    f"than the total available data steps ({self.total_data_steps})."
+                )
         
         # For sequential evaluation mode
         self._next_sequential_start_step = 0
@@ -127,13 +135,16 @@ class BatteryControlEnv(gym.Env):
             'grid_export_kwh': 0.0,
             'battery_cycles': 0.0
             }
-        
         action_count = len(self.actions) if self.action_type == 'discrete' else 'continuous'
-        logger.info(f"Environment initialized: {obs_dim}D observation space, "
-                   f"{action_count} {self.action_type} actions, "
-                   f"Total data steps: {self.total_data_steps}, "
-                   f"Episode length: {self.episode_length} steps, "
-                   f"Episode mode: '{self.episode_mode}'")
+        if self._is_empty_dataset:
+            logger.info("Environment initialized with EMPTY dataset (0 data points). "
+                       "This environment should be skipped during validation.")
+        else:
+            logger.info(f"Environment initialized: {obs_dim}D observation space, "
+                       f"{action_count} {self.action_type} actions, "
+                       f"Total data steps: {self.total_data_steps}, "
+                       f"Episode length: {self.episode_length} steps, "
+                       f"Episode mode: '{self.episode_mode}'")
 
     def _get_observation(self) -> np.ndarray:
         """
@@ -358,6 +369,9 @@ class BatteryControlEnv(gym.Env):
         Returns:
             Tuple of (observation, reward, terminated, truncated, info)
         """
+        if self._is_empty_dataset:
+            raise RuntimeError("Cannot step in an environment with empty dataset. This should have been skipped during validation.")
+            
         if self.current_step >= self.episode_length:
             raise RuntimeError("Episode is already terminated and should be reset.")
         # 1. Get prices for the current period (t), which are known in advance.
@@ -387,7 +401,7 @@ class BatteryControlEnv(gym.Env):
         
         # 8. Check if the episode has concluded.
         steps_taken = self.current_step - self.start_step
-        terminated = steps_taken >= self.episode_length
+        terminated = bool(steps_taken >= self.episode_length)
         truncated = False  # We don't truncate episodes early.
         
         # 9. Get the observation for the NEXT timestep (t+1).
@@ -443,12 +457,16 @@ class BatteryControlEnv(gym.Env):
         # Handle seeding
         super().reset(seed=seed)
         
+        # Handle empty datasets
+        if self._is_empty_dataset:
+            raise RuntimeError("Cannot reset an environment with empty dataset. This should have been skipped during validation.")
+        
         # Reset environment state
         if self.episode_mode == 'random':
             # For training: sample a random start point
             max_start_step = self.total_data_steps - self.episode_length
             # Use the environment's random number generator for reproducibility
-            self.start_step = self.np_random.integers(0, max_start_step + 1)
+            self.start_step = int(self.np_random.integers(0, max_start_step + 1))
         
         elif self.episode_mode == 'sequential':
             # For evaluation: iterate through the data sequentially
@@ -505,3 +523,11 @@ class BatteryControlEnv(gym.Env):
             return self.actions.copy()
         else:
             return ['continuous: -1.0=max_discharge, 0.0=idle, +1.0=max_charge']
+    
+    def is_empty_dataset(self) -> bool:
+        """Check if the dataset is empty (has 0 data points)."""
+        return self._is_empty_dataset
+    
+    def should_skip_validation(self) -> bool:
+        """Check if this environment should be skipped during validation (empty dataset)."""
+        return self._is_empty_dataset

@@ -15,6 +15,7 @@ class WandbCallback(BaseCallback):
     Custom callback for logging training metrics to Weights & Biases.
     It handles both environments wrapped with stable-baselines3's Monitor
     and unwrapped environments that provide 'episode_stats' in the info dict.
+    Only logs episodes from the training environment, not evaluation episodes.
     """
     
     def __init__(self, verbose=0):
@@ -24,7 +25,12 @@ class WandbCallback(BaseCallback):
         self.episode_costs = []
         self.step_count = 0
         self.last_episode_step = 0
+        self._training_env_ref = None  # Will be set when callback is initialized
     
+    def _on_training_start(self) -> None:
+        """Called when training starts - store reference to training environment."""
+        self._training_env_ref = self.model.env
+        
     def _on_step(self) -> bool:
         """Called at each step of the training."""
         self.step_count += 1
@@ -36,6 +42,15 @@ class WandbCallback(BaseCallback):
         infos = self.locals.get('infos', [])
         if infos and len(infos) > 0:
             info = infos[0]
+            # Only log episodes from the training environment, not evaluation episodes
+            # We can identify evaluation episodes by checking if we're in an eval callback context
+            # or by checking environment attributes
+            current_env = self.locals.get('env', self._training_env_ref)
+            
+            # Skip logging if this appears to be from an evaluation environment
+            # EvalCallback episodes should be handled by the SB3 logger
+            if hasattr(info, '_eval_episode') or 'eval' in str(type(current_env)).lower():
+                return True
             
             # Monitor wrapper puts episode info in '_episode' key when episode completes
             # Also check for direct episode_stats (for non-Monitor wrapped environments)
@@ -79,8 +94,11 @@ class WandbCallback(BaseCallback):
                 self.episode_costs.append(episode_cost)
                 self.episode_lengths.append(episode_length)
                 self.last_episode_step = self.step_count
+                  # Log episode metrics using actual timestep
+                # Calculate normalized metrics for year comparison
+                timesteps_per_year = 365 * 24 * 4  # 35,040 timesteps per year (15-min intervals)
+                reward_per_timestep = episode_reward / episode_length if episode_length > 0 else 0
                 
-                # Log episode metrics using actual timestep
                 wandb.log({
                     "episode/reward": episode_reward,
                     "episode/cost_eur": episode_cost,
@@ -93,6 +111,10 @@ class WandbCallback(BaseCallback):
                     # Running averages
                     "episode/avg_reward_last_10": np.mean(self.episode_rewards[-10:]) if len(self.episode_rewards) >= 10 else episode_reward,
                     "episode/avg_cost_last_10": np.mean(self.episode_costs[-10:]) if len(self.episode_costs) >= 10 else episode_cost,
+                    
+                    # Normalized metrics for comparison with evaluation
+                    "episode/reward_per_timestep": reward_per_timestep,
+                    "episode/reward_per_year_normalized": reward_per_timestep * timesteps_per_year,
                     
                     # Performance metrics (episode is one year)
                     "performance/cost_per_kwh": episode_cost / max(episode_stats.get('grid_import_kwh', 0) or 0.1, 0.1),

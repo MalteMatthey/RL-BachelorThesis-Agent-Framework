@@ -53,7 +53,7 @@ def create_environment(
         log_dir: Directory for logging environment data
         
     Returns:
-        Wrapped and validated environment ready for training
+        Wrapped and validated environment ready for training, or None if the dataset is empty
     """
     # Create battery instance
     battery = Battery(
@@ -67,6 +67,12 @@ def create_environment(
         battery=battery,
         config=env_config
     )
+    
+    # Check if this environment should be skipped (empty dataset)
+    if base_env.should_skip_validation():
+        logger.warning("Environment has empty dataset (0 data points). Skipping environment creation for validation.")
+        return None
+    
     # Wrap with Monitor for SB3 compatibility and basic logging
     env: Monitor = Monitor(base_env, str(log_dir))
     
@@ -100,13 +106,31 @@ def create_model(env, model_params: Dict[str, Any], checkpoint_path: Optional[Pa
         raise ValueError(f"Unknown algorithm: {algo_name}. Available: {list(ALGO_MAP.keys())}")
     
     AlgorithmClass = ALGO_MAP[algo_name]
-    
     # If checkpoint_path is provided, load from checkpoint
     if checkpoint_path:
         if not checkpoint_path.exists():
             raise FileNotFoundError(f"Checkpoint file not found: {checkpoint_path}")
         logger.info(f"Loading {algo_name} model from checkpoint: {checkpoint_path}")
+        
+        # Load model with replay buffer if available
+        # The load method can automatically load replay buffer if it exists in the checkpoint
         model = AlgorithmClass.load(str(checkpoint_path), env=env)  # type: ignore
+        
+        # Load replay buffer separately if it exists
+        # Checkpoint callback saves replay buffer as separate files
+        checkpoint_dir = checkpoint_path.parent
+        replay_buffer_path = checkpoint_dir / f"{checkpoint_path.stem}_replay_buffer.pkl"
+        
+        if replay_buffer_path.exists() and hasattr(model, 'replay_buffer') and model.replay_buffer is not None:
+            try:
+                model.load_replay_buffer(str(replay_buffer_path))
+                logger.info(f"🔄 Successfully loaded replay buffer from: {replay_buffer_path.name}")
+                logger.info(f"Replay buffer size: {len(model.replay_buffer)} experiences")
+            except Exception as e:
+                logger.warning(f"Failed to load replay buffer: {e}")
+                logger.warning("Continuing with empty replay buffer")
+        elif hasattr(model, 'replay_buffer'):
+            logger.info("No replay buffer file found, starting with empty buffer")
         
         # Extract step count from checkpoint filename and set it on the model
         # Filename format: model_checkpoint_XXXXX_steps.zip

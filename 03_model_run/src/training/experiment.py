@@ -20,6 +20,7 @@ class ExperimentTracker:
     ):
         self.use_wandb = use_wandb
         self.run = None
+        self._is_finished = False
         if not self.use_wandb:
             return        
             
@@ -57,7 +58,7 @@ class ExperimentTracker:
         artifact = wandb.Artifact(name=name, type="model", description=description)
         artifact.add_file(model_path)
         self.run.log_artifact(artifact)
-
+        
     def log_metrics(self, metrics: Dict, step: Optional[int] = None):
         """Log metrics to W&B."""
         if not self.use_wandb or not self.run:
@@ -67,15 +68,23 @@ class ExperimentTracker:
 
     def finish(self, exit_code: int = 0):
         """Finish the W&B run."""
-        if self.use_wandb and self.run:
+        if self.use_wandb and self.run and not self._is_finished:
             self.run.finish(exit_code=exit_code)
+            self._is_finished = True
 
     @property
     def url(self) -> Optional[str]:
         """Get the W&B run URL."""
         return self.run.url if self.use_wandb and self.run else None
-
+    
     @property
     def id(self) -> Optional[str]:
         """Get the W&B run ID."""
         return self.run.id if self.use_wandb and self.run else None
+    
+    @property
+    def is_finished(self) -> bool:
+        """Check if the W&B run has finished."""
+        if not self.use_wandb or not self.run:
+            return True
+        return self._is_finished

@@ -1,15 +1,16 @@
 """
 Enhanced model training script with modular architecture.
-Provides professional experiment tracking and clean separation of concerns.
+Provides experiment tracking and clean separation of concerns.
 """
 import sys
 import json
 import logging
 from pathlib import Path
 from typing import Dict, Any, Optional
+from stable_baselines3.common.logger import configure
 
 # Add project root to path
-sys.path.append(str(Path(__file__).parent))
+sys.path.append(str(Path(__file__).parent.parent))
 
 # Custom imports
 from src.config.loaders import load_model_params, load_household_config, validate_config_compatibility
@@ -70,27 +71,23 @@ def main(
         # Validate compatibility
         validate_config_compatibility(model_params, household_config)
         
-        # Load data
-        features_file = run_path / "processed_features_train.parquet"
-        if not features_file.exists():
-            features_file = run_path / "features.parquet"
+        # Load data sources
+        train_features_file = run_path / "processed_features_train.parquet"
+        validation_features_file = run_path / "processed_features_val.parquet"
         
-        if not features_file.exists():
-            raise FileNotFoundError(f"No features file found in {run_path}")
-        
-        data_source = DataSource(features_file)
-        logger.info(f"Loaded data with {len(data_source)} timesteps")
+        if not train_features_file.exists() or not validation_features_file.exists():
+            raise FileNotFoundError(f"Training or validation features file not found in {run_path}")
+
+        train_data_source = DataSource(train_features_file)
+        validation_data_source = DataSource(validation_features_file)
+        logger.info(f"Loaded training data with {len(train_data_source)} timesteps")
+        logger.info(f"Loaded validation data with {len(validation_data_source)} timesteps")
         
         # 2. Initialize Experiment Tracker (W&B)
         logger.info("2. Initializing experiment tracker...")
-        wandb_config = create_wandb_config(model_params, household_config, data_source)
+        wandb_config = create_wandb_config(model_params, household_config, train_data_source)
         
-        # Check if we should resume an existing W&B run when loading from checkpoint
-        resume_run_id = None
-        if checkpoint_path:
-            resume_run_id = extract_wandb_run_id_from_checkpoint(checkpoint_path)
-            if resume_run_id:
-                logger.info(f"Found existing W&B run ID: {resume_run_id}")
+        resume_run_id = extract_wandb_run_id_from_checkpoint(checkpoint_path) if checkpoint_path else None
         
         tracker = ExperimentTracker(
             use_wandb=use_wandb,
@@ -100,42 +97,67 @@ def main(
             notes=f"Training {model_params['algorithm']['name']} agent for household battery control",
             resume_run_id=resume_run_id
         )
-
-        # 3. Create Environment and Model
-        logger.info("3. Creating environment and model...")
-        results_dir.mkdir(exist_ok=True)
+        # Configure SB3 logger to automatically log to W&B
+        # This must be done after wandb.init() (called in ExperimentTracker)
+        # and before the model is used for training.
+        custom_logger = None
+        if use_wandb and tracker.use_wandb:
+            logger.info("Configuring SB3 logger for W&B integration.")
+            sb3_log_dir = results_dir / "sb3_logs"
+            sb3_log_dir.mkdir(parents=True, exist_ok=True)
+            
+            # Configure basic SB3 logger - our custom WandbEvalCallback will handle W&B logging
+            custom_logger = configure(str(sb3_log_dir), ["stdout", "csv", "tensorboard"])
+            logger.info("SB3 logger configured. W&B logging will be handled by custom callbacks.")
+            
+        # 3. Create Environments and Model
+        logger.info("3. Creating environments and model...")
+        results_dir.mkdir(parents=True, exist_ok=True)
         log_dir = results_dir / "training_logs"
-        log_dir.mkdir(exist_ok=True)
-        env = create_environment(data_source, household_config, model_params['environment'], log_dir)
+        log_dir.mkdir(parents=True, exist_ok=True)
+        eval_log_dir = results_dir / "evaluation_logs"
+        eval_log_dir.mkdir(parents=True, exist_ok=True)
+        train_env = create_environment(train_data_source, household_config, model_params['environment'], log_dir)
+        validation_env = create_environment(validation_data_source, household_config, model_params['environment'], eval_log_dir)
+        
+        # Handle case where validation environment has empty dataset
+        if validation_env is None:
+            logger.warning("Validation environment skipped due to empty dataset (0 data points)")
+        
         checkpoint_path_obj = Path(checkpoint_path) if checkpoint_path else None
-        model = create_model(env, model_params, checkpoint_path_obj)
+        model = create_model(train_env, model_params, checkpoint_path_obj)
+
+        # Set the logger on the model so that EvalCallback uses it
+        if custom_logger:
+            model.set_logger(custom_logger)
+            logger.info("SB3 logger configured and set on the model.")
 
         # 4. Initialize and Run Trainer
         logger.info("4. Setting up trainer...")
-        is_resuming = checkpoint_path is not None
         trainer = Trainer(
             model=model,
-            env=env,
+            env=train_env,
+            validation_env=validation_env,
             config=model_params,
             results_dir=results_dir,
             tracker=tracker,
-            is_resuming=is_resuming
+            is_resuming=checkpoint_path is not None
         )
         
         logger.info("5. Starting training...")
         trainer.train()
 
-        # 6. Final Evaluation and Saving
+        # 6. Finalize Run
         logger.info("6. Finalizing run...")
-        model_path = trainer.evaluate_and_save()
+        best_model_path = trainer.evaluate_and_save()
 
         logger.info("=== Training completed successfully! ===")
         if tracker.url:
-            logger.info(f"📊 View results at: {tracker.url}")
+            logger.info(f"📊 View training results at: {tracker.url}")
         
         return {
             "success": True, 
-            "model_path": str(model_path), 
+            "best_model_path": str(best_model_path), 
             "wandb_url": tracker.url,
             "total_timesteps": model_params["training"]["total_timesteps"],
             "algorithm": model_params["algorithm"]["name"]
@@ -151,7 +173,7 @@ def main(
         # Cleanup resources
         if trainer:
             trainer.cleanup()
-        if tracker:
+        if tracker and not tracker.is_finished:
             tracker.finish()
 
 
@@ -203,6 +225,8 @@ if __name__ == "__main__":
 
     if result["success"]:
         print("\n🎉 Training pipeline completed successfully!")
+        if result.get("best_model_path"):
+            print(f"🏆 Best model saved at: {result['best_model_path']}")
         if result.get("wandb_url"):
             print(f"📊 Results: {result['wandb_url']}")
         sys.exit(0)

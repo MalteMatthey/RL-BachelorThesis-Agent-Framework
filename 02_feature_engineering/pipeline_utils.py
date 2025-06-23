@@ -43,13 +43,6 @@ NO_SCALING_FEATURES = {
     'day_of_week_sin', 'day_of_week_cos',
     'day_of_year_sin', 'day_of_year_cos',
     'is_weekend', 'is_daylight_saving_time',
-
-    'required_pv_generation_kwh',
-    'required_load_consumption_kwh',
-    'required_price_h00_calculated_price_eur_mwh',
-    'required_price_h00_calculated_feed_in_eur_mwh',
-    'required_pv_generation_kwh_lag_0.25h',
-    'required_load_consumption_kwh_lag_0.25h'
 }
 
 # --- HELPERS ---
@@ -139,7 +132,7 @@ def standardize_features(train_df: pd.DataFrame, val_df: pd.DataFrame, test_df: 
     # Identify all feature columns (exclude index)
     all_cols = train_df.columns.tolist()
     # Skip any features that should not be scaled
-    no_scale_cols = [col for col in all_cols if col in NO_SCALING_FEATURES]
+    no_scale_cols = [col for col in all_cols if col in NO_SCALING_FEATURES or col.startswith('required_')]
     # Build a flat map of feature -> feature_range from FEATURE_SCALING_RANGES
     minmax_map = {}
     for group in FEATURE_SCALING_RANGES:

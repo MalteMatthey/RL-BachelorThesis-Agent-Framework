@@ -5,10 +5,12 @@ Handles the complete training lifecycle including callbacks, evaluation, and sav
 import json
 import logging
 from pathlib import Path
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 
-from stable_baselines3.common.callbacks import CheckpointCallback
+from stable_baselines3.common.base_class import BaseAlgorithm
+from stable_baselines3.common.callbacks import CheckpointCallback, EvalCallback, CallbackList, BaseCallback
 from src.callbacks.wandb_callback import WandbCallback
+from src.callbacks.wandb_eval_callback import WandbEvalCallback
 from src.training.experiment import ExperimentTracker
 
 logger = logging.getLogger(__name__)
@@ -20,11 +22,11 @@ class Trainer:
     
     Handles training setup, execution, evaluation, and model saving.
     """
-    
     def __init__(
         self, 
-        model, 
+        model: BaseAlgorithm, 
         env, 
+        validation_env: Optional[Any], 
         config: Dict[str, Any], 
         results_dir: Path, 
         tracker: ExperimentTracker,
@@ -36,6 +38,7 @@ class Trainer:
         Args:
             model: The RL model to train
             env: The training environment
+            validation_env: The environment for periodic validation (None to skip validation)
             config: Training configuration parameters
             results_dir: Directory to save results and checkpoints
             tracker: Experiment tracker for logging
@@ -43,35 +46,75 @@ class Trainer:
         """
         self.model = model
         self.env = env
+        self.validation_env = validation_env
         self.config = config
         self.results_dir = results_dir
         self.tracker = tracker
         self.is_resuming = is_resuming
+        self.best_model_path: Optional[Path] = None
 
-    def _setup_callbacks(self) -> List:
+    def _setup_callbacks(self) -> CallbackList:
         """
         Configures and returns a list of training callbacks.
         
         Returns:
-            List of configured callbacks for training
+            A CallbackList containing configured callbacks for training
         """
-        callbacks = []
+        callbacks: List[BaseCallback] = []
+        training_config = self.config['training']
         
         # Checkpoint callback for saving model during training
         checkpoint_callback = CheckpointCallback(
-            save_freq=50000,
+            save_freq=training_config.get('save_freq', 50000),
             save_path=str(self.results_dir / "checkpoints"),
-            name_prefix="model_checkpoint"
+            name_prefix="model_checkpoint",
+            save_replay_buffer=True,
+            save_vecnormalize=True,
         )
         callbacks.append(checkpoint_callback)
-
+        
         # W&B callback for experiment tracking
         if self.tracker.use_wandb:
             wandb_callback = WandbCallback()
             callbacks.append(wandb_callback)
         
-        logger.info(f"Setup {len(callbacks)} training callbacks")
-        return callbacks
+        # Evaluation Callback to periodically evaluate on validation_env and save the best model
+        # Only add eval callback if we have a validation environment
+        if self.validation_env is not None:
+            best_model_save_path = self.results_dir / "best_model"
+            best_model_save_path.mkdir(exist_ok=True)
+            
+            # Create a custom eval callback that also logs to W&B
+            eval_callback: BaseCallback
+            if self.tracker.use_wandb:
+                eval_callback = WandbEvalCallback(
+                    self.validation_env,
+                    best_model_save_path=str(best_model_save_path),
+                    log_path=str(self.results_dir / "validation_logs"),
+                    eval_freq=training_config.get('eval_freq', 10000),
+                    n_eval_episodes=training_config.get('n_eval_episodes', 1),
+                    deterministic=True,
+                    render=False,
+                    verbose=1,
+                )
+            else:
+                eval_callback = EvalCallback(
+                    self.validation_env,
+                    best_model_save_path=str(best_model_save_path),
+                    log_path=str(self.results_dir / "validation_logs"),
+                    eval_freq=training_config.get('eval_freq', 10000),
+                    n_eval_episodes=training_config.get('n_eval_episodes', 1),
+                    deterministic=True,
+                    render=False,
+                    verbose=1,
+                )
+            callbacks.append(eval_callback)
+            logger.info("Added evaluation callback for validation environment")
+        else:
+            logger.warning("No validation environment provided. Skipping evaluation callback.")
+        
+        logger.info(f"Setup {len(callbacks)} training callbacks: {[type(c).__name__ for c in callbacks]}")
+        return CallbackList(callbacks)
 
     def _save_initial_metadata(self):
         """
@@ -104,15 +147,16 @@ class Trainer:
         callbacks = self._setup_callbacks()
         
         logger.info(f"Starting training for {total_timesteps:,} timesteps...")
-        logger.info(f"Estimated episodes: {total_timesteps / len(self.env.unwrapped.data_source):.1f}")
+        if self.env.unwrapped.data_source:
+            logger.info(f"Estimated episodes: {total_timesteps / len(self.env.unwrapped.data_source):.1f}")
         
         if self.tracker.url:
             logger.info(f"Track progress at: {self.tracker.url}")
-              # Save initial metadata for resume functionality
+        
+        # Save initial metadata for resume functionality
         self._save_initial_metadata()
 
         # Start training
-        # When resuming from checkpoint, don't reset timesteps to continue from where we left off
         reset_timesteps = not self.is_resuming
         if self.is_resuming:
             logger.info("🔄 Resuming training - continuing timestep counter from checkpoint")
@@ -124,87 +168,72 @@ class Trainer:
             reset_num_timesteps=reset_timesteps
         )
         
+        # The best model path is determined by the EvalCallback
+        self.best_model_path = self.results_dir / "best_model" / "best_model.zip"
+        logger.info(f"🏆 Best model identified during training: {self.best_model_path}")
         logger.info("Training completed successfully!")
 
     def evaluate_and_save(self) -> Path:
         """
-        Evaluates the final model and saves it with metadata.
+        Identifies the best model from the training run and logs final metadata.
+        The best model is determined by the EvalCallback.
         
         Returns:
-            Path to the saved model file
+            Path to the best saved model file
         """
-        logger.info("Saving trained model...")
-        model_save_path = self.results_dir / f"{self.config['run_name']}.zip"
-        self.model.save(model_save_path)
+        logger.info("Finalizing run and saving metadata...")
+        
+        if not self.best_model_path or not self.best_model_path.exists():
+            logger.warning(
+                "Best model not found from EvalCallback. "
+                "This can happen on very short runs. Saving the final model state as a fallback."
+            )
+            fallback_path = self.results_dir / "final_model.zip"
+            self.model.save(fallback_path)
+            self.best_model_path = fallback_path
 
-        logger.info("Running final evaluation...")
-        obs, _ = self.env.reset()
-        total_reward = 0.0
-        eval_steps = min(1000, len(self.env.unwrapped.data_source))
-        
-        for step in range(eval_steps):
-            action, _ = self.model.predict(obs, deterministic=True)
-            obs, reward, terminated, truncated, info = self.env.step(action)
-            total_reward += reward
-            
-            if terminated or truncated:
-                break
-        
         # Log final results to experiment tracker
         final_metrics = {
-            "final/evaluation_reward": total_reward,
-            "final/evaluation_steps": step + 1,
-            "model/save_path": str(model_save_path),
+            "final/best_model_path": str(self.best_model_path),
         }
-        
-        # Add episode stats if available
-        if 'episode_stats' in info:
-            stats = info['episode_stats']
-            final_metrics.update({
-                "final/total_cost": stats['total_cost'],
-                "final/grid_import_kwh": stats['grid_import_kwh'],
-                "final/grid_export_kwh": stats['grid_export_kwh'],
-                "final/battery_cycles": stats['battery_cycles'],
-            })
-        
         self.tracker.log_metrics(final_metrics)
 
         # Save model as W&B artifact
-        self.tracker.log_artifact(
-            model_path=str(model_save_path),
-            name=f"model-{self.config['run_name']}",
-            description=f"Trained {self.config['algorithm']['name']} model for household battery control"
-        )
+        if self.tracker.use_wandb:
+            self.tracker.log_artifact(
+                model_path=str(self.best_model_path),
+                name=f"model-{self.config['run_name']}-best",
+                description=f"Best performing {self.config['algorithm']['name']} model from run."
+            )
 
-        # Save training metadata
-        self._save_metadata(model_save_path, total_reward)
+        # Save final training metadata
+        self._save_metadata(self.best_model_path)
 
-        logger.info(f"Model saved to: {model_save_path}")
-        return model_save_path
+        logger.info(f"Best model from run is at: {self.best_model_path}")
+        return self.best_model_path
 
-    def _save_metadata(self, model_path: Path, final_reward: float):
+    def _save_metadata(self, model_path: Path):
         """
         Saves a JSON file with training run metadata.
         
         Args:
             model_path: Path to the saved model
-            final_reward: Final evaluation reward
         """
         metadata = {
             "run_name": self.config['run_name'],
             "algorithm": self.config['algorithm']['name'],
             "total_timesteps": self.config['training']['total_timesteps'],
-            "final_evaluation_reward": float(final_reward),
             "wandb_run_id": self.tracker.id,
             "wandb_run_url": self.tracker.url,
-            "model_path": str(model_path)
+            "status": "completed",
+            "best_model_path": str(model_path)
         }
         
         metadata_path = self.results_dir / "training_metadata.json"
         with open(metadata_path, 'w') as f:
             json.dump(metadata, f, indent=2)
         
-        logger.info(f"Training metadata saved to: {metadata_path}")
+        logger.info(f"Final training metadata saved to: {metadata_path}")
 
     def cleanup(self):
         """Clean up resources after training."""
