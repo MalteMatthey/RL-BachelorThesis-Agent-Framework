@@ -32,7 +32,7 @@ class FeaturePipeline:
         
         self.household_config = household_config
 
-    def run(self, df: pd.DataFrame, standardize: bool, split: dict) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    def run(self, df: pd.DataFrame, standardize: bool, split: dict) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
         """Runs the entire feature engineering pipeline."""
         df = create_required_feature_duplicates(df)
         
@@ -81,6 +81,6 @@ class FeaturePipeline:
         
         if standardize:
             # Standardize per feature: mapped features use MinMax, others use StandardScaler
-            train_df, val_df, test_df = standardize_features(train_df, val_df, test_df)
+            all_df, train_df, val_df, test_df = standardize_features(df, train_df, val_df, test_df)
             
-        return train_df, val_df, test_df
+        return all_df, train_df, val_df, test_df

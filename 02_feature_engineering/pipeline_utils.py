@@ -125,9 +125,9 @@ def split_data(df: pd.DataFrame, split_config: dict) -> Tuple[pd.DataFrame, pd.D
 
     return train_df, val_df, test_df
 
-def standardize_features(train_df: pd.DataFrame, val_df: pd.DataFrame, test_df: pd.DataFrame) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+def standardize_features(all_df: pd.DataFrame, train_df: pd.DataFrame, val_df: pd.DataFrame, test_df: pd.DataFrame) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Apply per-feature scaling: MinMax for specified features, StandardScaler for others."""
-    train_df, val_df, test_df = train_df.copy(), val_df.copy(), test_df.copy()
+    all_df, train_df, val_df, test_df = all_df.copy(), train_df.copy(), val_df.copy(), test_df.copy()
     
     # Identify all feature columns (exclude index)
     all_cols = train_df.columns.tolist()
@@ -148,6 +148,7 @@ def standardize_features(train_df: pd.DataFrame, val_df: pd.DataFrame, test_df: 
     if standard_cols:
         std_scaler = StandardScaler()
         train_df[standard_cols] = std_scaler.fit_transform(train_df[standard_cols])
+        all_df[standard_cols] = std_scaler.transform(all_df[standard_cols])
         if not val_df.empty:
             val_df[standard_cols] = std_scaler.transform(val_df[standard_cols])
         if not test_df.empty:
@@ -159,9 +160,10 @@ def standardize_features(train_df: pd.DataFrame, val_df: pd.DataFrame, test_df: 
         if col in train_df.columns:
             mm_scaler = MinMaxScaler(feature_range=feature_range)
             train_df[[col]] = mm_scaler.fit_transform(train_df[[col]])
+            all_df[[col]] = mm_scaler.transform(all_df[[col]])
             if not val_df.empty and col in val_df.columns:
                 val_df[[col]] = mm_scaler.transform(val_df[[col]])
             if not test_df.empty and col in test_df.columns:
                 test_df[[col]] = mm_scaler.transform(test_df[[col]])
                 
-    return train_df, val_df, test_df
+    return all_df, train_df, val_df, test_df
