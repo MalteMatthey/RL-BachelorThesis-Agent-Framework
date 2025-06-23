@@ -42,7 +42,11 @@ NO_SCALING_FEATURES = {
     'hour_sin', 'hour_cos',
     'day_of_week_sin', 'day_of_week_cos',
     'day_of_year_sin', 'day_of_year_cos',
-    'is_weekend', 'is_daylight_saving_time'
+    'is_weekend', 'is_daylight_saving_time',
+    'required_pv_generation_kwh',
+    'required_load_consumption_kwh',
+    'required_price_h00_calculated_price_eur_mwh',
+    'required_price_h00_calculated_feed_in_eur_mwh'
 }
 
 # --- HELPERS ---
