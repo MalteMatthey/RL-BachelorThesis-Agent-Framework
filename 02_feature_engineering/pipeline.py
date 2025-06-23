@@ -77,10 +77,10 @@ class FeaturePipeline:
         df = filter_and_validate(df, self.raw_features_to_keep, generated_features_by_pipeline)
         
         # Split data into train, validation, and test sets
-        train_df, val_df, test_df = split_data(df, split)
+        train_val_combined_df, train_df, val_df, test_df = split_data(df, split)
         
         if standardize:
             # Standardize per feature: mapped features use MinMax, others use StandardScaler
-            all_df, train_df, val_df, test_df = standardize_features(df, train_df, val_df, test_df)
+            train_val_combined_df, train_df, val_df, test_df = standardize_features(train_val_combined_df, train_df, val_df, test_df)
             
-        return all_df, train_df, val_df, test_df
+        return train_val_combined_df, train_df, val_df, test_df

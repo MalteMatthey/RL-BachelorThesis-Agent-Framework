@@ -85,8 +85,8 @@ def filter_and_validate(df: pd.DataFrame, raw_features_to_keep: set, generated_f
         
     return filtered_df
 
-def split_data(df: pd.DataFrame, split_config: dict) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    """Splits data into train, validation, and test sets based on time intervals."""
+def split_data(df: pd.DataFrame, split_config: dict) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Splits data into train, validation, test sets, and train+validation combined based on time intervals."""
     val_sets = split_config.get('validation_sets', [])
     test_sets = split_config.get('test_sets', [])
 
@@ -122,12 +122,16 @@ def split_data(df: pd.DataFrame, split_config: dict) -> Tuple[pd.DataFrame, pd.D
     specified_indices = val_indices.union(test_indices)
     train_indices = df.index.difference(specified_indices)
     train_df = df.loc[train_indices].sort_index()
+    
+    # Create combined train+validation dataset
+    train_val_indices = train_indices.union(val_indices)
+    train_val_combined_df = df.loc[train_val_indices].sort_index()
 
-    return train_df, val_df, test_df
+    return train_val_combined_df, train_df, val_df, test_df
 
-def standardize_features(all_df: pd.DataFrame, train_df: pd.DataFrame, val_df: pd.DataFrame, test_df: pd.DataFrame) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+def standardize_features(train_val_combined_df: pd.DataFrame, train_df: pd.DataFrame, val_df: pd.DataFrame, test_df: pd.DataFrame) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Apply per-feature scaling: MinMax for specified features, StandardScaler for others."""
-    all_df, train_df, val_df, test_df = all_df.copy(), train_df.copy(), val_df.copy(), test_df.copy()
+    train_val_combined_df, train_df, val_df, test_df = train_val_combined_df.copy(), train_df.copy(), val_df.copy(), test_df.copy()
     
     # Identify all feature columns (exclude index)
     all_cols = train_df.columns.tolist()
@@ -148,7 +152,7 @@ def standardize_features(all_df: pd.DataFrame, train_df: pd.DataFrame, val_df: p
     if standard_cols:
         std_scaler = StandardScaler()
         train_df[standard_cols] = std_scaler.fit_transform(train_df[standard_cols])
-        all_df[standard_cols] = std_scaler.transform(all_df[standard_cols])
+        train_val_combined_df[standard_cols] = std_scaler.transform(train_val_combined_df[standard_cols])
         if not val_df.empty:
             val_df[standard_cols] = std_scaler.transform(val_df[standard_cols])
         if not test_df.empty:
@@ -160,10 +164,10 @@ def standardize_features(all_df: pd.DataFrame, train_df: pd.DataFrame, val_df: p
         if col in train_df.columns:
             mm_scaler = MinMaxScaler(feature_range=feature_range)
             train_df[[col]] = mm_scaler.fit_transform(train_df[[col]])
-            all_df[[col]] = mm_scaler.transform(all_df[[col]])
+            train_val_combined_df[[col]] = mm_scaler.transform(train_val_combined_df[[col]])
             if not val_df.empty and col in val_df.columns:
                 val_df[[col]] = mm_scaler.transform(val_df[[col]])
             if not test_df.empty and col in test_df.columns:
                 test_df[[col]] = mm_scaler.transform(test_df[[col]])
                 
-    return all_df, train_df, val_df, test_df
+    return train_val_combined_df, train_df, val_df, test_df
