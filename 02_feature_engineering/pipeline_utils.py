@@ -43,10 +43,13 @@ NO_SCALING_FEATURES = {
     'day_of_week_sin', 'day_of_week_cos',
     'day_of_year_sin', 'day_of_year_cos',
     'is_weekend', 'is_daylight_saving_time',
+
     'required_pv_generation_kwh',
     'required_load_consumption_kwh',
     'required_price_h00_calculated_price_eur_mwh',
-    'required_price_h00_calculated_feed_in_eur_mwh'
+    'required_price_h00_calculated_feed_in_eur_mwh',
+    'required_pv_generation_kwh_lag_0.25h',
+    'required_load_consumption_kwh_lag_0.25h'
 }
 
 # --- HELPERS ---
@@ -125,7 +128,7 @@ def split_data(df: pd.DataFrame, split_config: dict) -> Tuple[pd.DataFrame, pd.D
 
     specified_indices = val_indices.union(test_indices)
     train_indices = df.index.difference(specified_indices)
-    train_df = df.loc[train_indices]
+    train_df = df.loc[train_indices].sort_index()
 
     return train_df, val_df, test_df
 
