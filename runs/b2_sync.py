@@ -239,9 +239,9 @@ class B2SyncHandler:
                 
                 # Download file
                 self.b2_handler.download_file(file_name, local_file_path)
-                
         except Exception as e:
             self.logger.error(f"Error downloading run folder {folder_name}: {e}")
+            
     def _start_file_watcher(self):
         """Start watching the local runs folder for changes"""
         class SyncEventHandler(FileSystemEventHandler):
@@ -430,7 +430,7 @@ class B2SyncHandler:
             if folder_name in remote_folders:
                 # Before uploading, check for conflicts to avoid overwriting remote changes.
                 # A conflict exists if the remote has files that the local copy doesn't,
-                # indicating that another device has synced changes.
+                # but we need to be smart about subfolders vs actual conflicts.
                 remote_files_list = self.b2_handler.list_files(f"{self.remote_runs_prefix}{folder_name}/")
                 remote_file_names = {f[len(f"{self.remote_runs_prefix}{folder_name}/"):] 
                                      for f in remote_files_list if not f.endswith('/') and 'results' not in f.lower()}
@@ -441,18 +441,36 @@ class B2SyncHandler:
                         rel_path = file_path.relative_to(folder_path)
                         local_files_list.append(str(rel_path).replace(os.sep, '/'))
                 local_file_names = set(local_files_list)
-
-                # If remote has files that we don't, our local state is stale. Download, don't upload.
-                if remote_file_names - local_file_names:
-                    self.logger.warning(
-                        f"Conflict detected for '{folder_name}'. Remote has files not present locally. "
-                        "Local changes will not be uploaded. Syncing from remote to get the latest version."
-                    )
-                    self._download_run_folder(folder_name, exclude_subfolders=True)
+                # Check for true conflicts vs missing subfolders
+                missing_remote_files = remote_file_names - local_file_names
+                new_local_files = local_file_names - remote_file_names
+                
+                if missing_remote_files:
+                    # Remote has files we don't have - check if they're in different subfolders
+                    # Get files in root directory (not in subfolders)
+                    missing_root_files = {f for f in missing_remote_files if '/' not in f}
+                    
+                    if missing_root_files:
+                        # Remote has root-level files we don't have - this is a real conflict
+                        self.logger.warning(
+                            f"Conflict detected for '{folder_name}'. Remote has root files not present locally: {missing_root_files}. "
+                            "Syncing from remote to get the latest version."
+                        )
+                        self._download_run_folder(folder_name, exclude_subfolders=True)
+                    else:
+                        # Only subfolder differences - safe to upload local changes (no automatic download of remote subfolders)
+                        if new_local_files:
+                            self.logger.info(f"Folder '{folder_name}' has new local files/subfolders, uploading changes.")
+                            self._upload_folder_to_b2(folder_path)
+                        else:
+                            self.logger.info(f"Folder '{folder_name}' has no new local changes to upload.")
                 else:
-                    # No obvious conflict, proceed with uploading local changes.
-                    self.logger.info(f"Folder '{folder_name}' exists in B2, uploading file updates.")
-                    self._upload_folder_to_b2(folder_path)
+                    # No missing remote files, proceed with uploading local changes
+                    if new_local_files:
+                        self.logger.info(f"Folder '{folder_name}' exists in B2, uploading new local files.")
+                        self._upload_folder_to_b2(folder_path)
+                    else:
+                        self.logger.info(f"Folder '{folder_name}' is already in sync with B2.")
                 
                 # Remove from processing queue
                 if folder_name in self.local_folder_states:
