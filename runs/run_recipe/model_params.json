@@ -42,7 +42,7 @@
   },
   "training": {
     "_comment": "Parameters for the model's .learn() method",
-    "total_timesteps": 3500000,
+    "total_timesteps": 50005,
     "_timesteps_comment": "About 100 full yearly episodes (35k timesteps each)",
     "save_freq": 50000,
     "_save_freq_comment": "How often to save a model checkpoint, in steps",

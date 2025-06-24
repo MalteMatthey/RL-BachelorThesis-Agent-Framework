@@ -20,18 +20,19 @@ import sys
 import re
 import time
 from pathlib import Path
+import argparse
 
 # Add the B2 sync functionality
 sys.path.append(str(Path(__file__).parent / "runs"))
-from b2_sync import B2SyncHandler
+from b2_sync import B2SyncHandler  # type: ignore
 
 # Add the feature engineering directory to the path for clean imports
 sys.path.append(str(Path(__file__).parent / "02_feature_engineering"))
-from feature_engineering import main as feature_engineering_main
+from feature_engineering import main as feature_engineering_main  # type: ignore
 
 # Add the model run directory to the path for clean imports
 sys.path.append(str(Path(__file__).parent / "03_model_run"))
-from train import main as train_main
+from train import main as train_main  # type: ignore
 
 # Constant defining the default run folder name
 DEFAULT_RUN_FOLDER_NAME = "run_001_initial_minimal_dqn_test"
@@ -93,7 +94,7 @@ def find_latest_checkpoint(run_folder_name: str) -> str:
     latest_checkpoint = max(checkpoint_files, key=extract_steps)
     latest_steps = extract_steps(latest_checkpoint)
     
-    print(f"📂 Found latest checkpoint: {latest_checkpoint.name} ({latest_steps:,} steps)")
+    print(f"Found latest checkpoint: {latest_checkpoint.name} ({latest_steps:,} steps)")
     return str(latest_checkpoint)
 
 def run_model_training(run_folder_name: str, use_wandb: bool = True, resume: bool = False):
@@ -121,14 +122,14 @@ def run_model_training(run_folder_name: str, use_wandb: bool = True, resume: boo
     if resume:
         try:
             checkpoint_path = find_latest_checkpoint(run_folder_name)
-            print(f"🔄 Resuming training from checkpoint: {Path(checkpoint_path).name}")
+            print(f"Resuming training from checkpoint: {Path(checkpoint_path).name}")
         except FileNotFoundError as e:
-            print(f"❌ Resume requested but no checkpoints found: {e}")
+            print(f"Resume requested but no checkpoints found: {e}")
             print("Starting fresh training instead...")
     
     # Use W&B version if available and requested
     if use_wandb:
-        print("🚀 Using Weights & Biases for advanced tracking!")
+        print("Using Weights & Biases for advanced tracking!")
         result = train_main(str(run_folder_path), "model_params.json", use_wandb=True, checkpoint_path=checkpoint_path)
     else:
         print("Using local model run without W&B tracking.")
@@ -142,7 +143,7 @@ def start_b2_sync_and_wait() -> B2SyncHandler:
     Returns:
         B2SyncHandler: The initialized and started sync handler
     """
-    print("🌐 Initializing B2 cloud synchronization...")
+    print("Initializing B2 cloud synchronization...")
     
     # Initialize B2 sync handler
     project_root = Path(__file__).parent
@@ -152,7 +153,7 @@ def start_b2_sync_and_wait() -> B2SyncHandler:
     # Start synchronization in background
     sync_handler.start_sync()
     
-    print("⏳ Downloading run folders from B2 cloud storage...")
+    print("Downloading run folders from B2 cloud storage...")
     print("   This may take a moment for the initial sync...")
     
     # Wait for initial sync to complete with progress updates
@@ -171,7 +172,7 @@ def start_b2_sync_and_wait() -> B2SyncHandler:
         
         print(f"\r{progress_text}", end="", flush=True)
     
-    print("\r✅ Initial B2 sync completed!" + " " * 30)  # Clear the line
+    print("\rInitial B2 sync completed!" + " " * 30)  # Clear the line
     return sync_handler
 
 def get_available_runs() -> list:
@@ -281,7 +282,7 @@ def get_user_choice(runs: list) -> tuple:
         
         print("Selection cancelled, please choose again.\n")
 
-def run_pipeline(use_wandb: bool = True, run_folder_name: str = DEFAULT_RUN_FOLDER_NAME, resume: bool = False):
+def run_pipeline(run_folder_name: str, use_wandb: bool = True, resume: bool = False, skip_feature_engineering: bool = False):
     """
     Main orchestration function with W&B support and checkpoint resuming.
     
@@ -293,7 +294,9 @@ def run_pipeline(use_wandb: bool = True, run_folder_name: str = DEFAULT_RUN_FOLD
     try:
         print(f"Starting orchestrated run with folder: {run_folder_name}")
         if resume:
-            print("🔄 Resume mode enabled - will attempt to continue from latest checkpoint")
+            print("Resume mode enabled - will attempt to continue from latest checkpoint")
+        if skip_feature_engineering:
+            print("Skipping feature engineering as requested by caller.")
         
         # Load model parameters (which now includes run configuration)
         print("Loading model parameters and run configuration...")
@@ -315,8 +318,9 @@ def run_pipeline(use_wandb: bool = True, run_folder_name: str = DEFAULT_RUN_FOLD
         
         print(f"Run name: {model_params.get('run_name', 'No name provided')}")
         print(f"Data folder: {data_folder_name}")
-          # Skip feature engineering if resuming (features should already exist)
-        if not resume:
+        
+        # Execute feature engineering only if not resuming and not skipped
+        if not resume and not skip_feature_engineering:
             # Execute feature engineering
             print("\n" + "="*50)
             print("STARTING FEATURE ENGINEERING")
@@ -328,7 +332,7 @@ def run_pipeline(use_wandb: bool = True, run_folder_name: str = DEFAULT_RUN_FOLD
             print("="*50)
         else:
             print("\n" + "="*50)
-            print("SKIPPING FEATURE ENGINEERING (RESUME MODE)")
+            print("SKIPPING FEATURE ENGINEERING")
             print("="*50)
 
         print("\n" + "="*50)
@@ -351,7 +355,12 @@ def run_pipeline(use_wandb: bool = True, run_folder_name: str = DEFAULT_RUN_FOLD
             
             # Show W&B link if available
             if model_result.get('wandb_url'):
-                print(f"  📊 W&B Dashboard: {model_result['wandb_url']}")
+                print(f"  W&B Dashboard: {model_result['wandb_url']}")
+            # Make sure to print the final score for the sweep coordinator to capture
+            best_score = model_result.get('best_validation_score')
+            if best_score is not None:
+                # This is the structured output the sweep coordinator will look for
+                print(f"FINAL_VALIDATION_SCORE: {best_score}")
         return model_result
         
     except Exception as e:
@@ -363,6 +372,25 @@ def main():
     Interactive command line tool main function.
     Handles B2 sync, run selection, and pipeline execution.
     """
+    parser = argparse.ArgumentParser(description="Household Battery RL Training Pipeline")
+    parser.add_argument("--run-folder", type=str, help="Specify a run folder to execute directly (non-interactive).")
+    parser.add_argument("--no-wandb", action="store_true", help="Disable W&B tracking.")
+    parser.add_argument("--resume", action="store_true", help="Resume training from latest checkpoint.")
+    parser.add_argument("--skip-feature-engineering", action="store_true", help="Force skipping of the feature engineering step.")
+    args = parser.parse_args()
+
+    if args.run_folder:
+        # --- NON-INTERACTIVE MODE ---
+        print("Running in non-interactive mode for sweep/automation.")
+        run_pipeline(
+            run_folder_name=args.run_folder,
+            use_wandb=not args.no_wandb,
+            resume=args.resume,
+            skip_feature_engineering=args.skip_feature_engineering
+        )
+        return
+    
+    # Interactive mode arguments (fall through)
     print("🚀 Household Battery RL Training Pipeline")
     print("=========================================")
     
