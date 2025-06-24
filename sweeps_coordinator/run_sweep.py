@@ -18,6 +18,9 @@ from sweeps_feature_builder import build_features_config
 sys.path.append(str(Path(__file__).resolve().parents[1] / '02_feature_engineering'))
 from feature_engineering import main as feature_engineering_main
 
+sys.path.append(str(Path(__file__).resolve().parents[1]))
+from start_run import start_b2_sync_and_wait
+
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
@@ -183,5 +186,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--sweep_dir", type=str, required=True)
     args, _ = parser.parse_known_args()
+
+    sync_handler = start_b2_sync_and_wait(config_only=True)
     
     run_sweep_trial(Path(args.sweep_dir))
+
+    sync_handler.stop_sync()

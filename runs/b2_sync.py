@@ -36,6 +36,8 @@ class B2SyncHandler:
         self.local_runs_folder = Path(local_runs_folder or os.path.dirname(__file__))
         self.remote_runs_prefix = "runs/"
         self.sync_interval = sync_interval
+        # Flag to control config-only download (only top-level files in run folders)
+        self.download_config_only = False
         # State tracking
         self.is_running = False
         self.sync_thread = None
@@ -55,7 +57,7 @@ class B2SyncHandler:
         # Ensure local runs folder exists
         self.local_runs_folder.mkdir(exist_ok=True)
         
-    def start_sync(self):
+    def start_sync(self, download_config_only: bool = False):
         """Start the synchronization service"""
         if self.is_running:
             self.logger.warning("Sync service is already running")
@@ -63,6 +65,9 @@ class B2SyncHandler:
             
         self.is_running = True
         self.logger.info("Starting B2 synchronization service")
+        
+        # Set config-only download mode for this sync
+        self.download_config_only = download_config_only
         
         # Initial sync - download all runs from B2
         self._initial_sync()
@@ -206,7 +211,6 @@ class B2SyncHandler:
                 
             self.logger.info(f"Initial sync completed. Downloaded {len(run_folders)} run folders")
             self._initial_sync_completed = True  # Mark initial sync as complete
-            self._initial_sync_completed = True  # Mark initial sync as complete
             
         except Exception as e:
             self.logger.error(f"Error during initial sync: {e}")
@@ -226,7 +230,10 @@ class B2SyncHandler:
                 filtered_files = [f for f in all_files if 'results' not in f.lower()]
             else:
                 filtered_files = all_files
-                
+            # If config-only mode, only keep top-level files (no slashes in relative path)
+            if self.download_config_only:
+                filtered_files = [f for f in filtered_files if '/' not in f[len(remote_folder_path):]]
+            
             # Download filtered files
             for file_name in filtered_files:
                 if file_name.endswith('/'):
@@ -254,7 +261,8 @@ class B2SyncHandler:
                 # Ignore directory events and temporary files
                 if event.is_directory or event.src_path.endswith('.tmp'):
                     return
-                      # Debounce rapid file changes (ignore events within 3 seconds for better stability)
+                
+                # Debounce rapid file changes (ignore events within 3 seconds for better stability)
                 current_time = time.time()
                 if event.src_path in self.last_event_time:
                     if current_time - self.last_event_time[event.src_path] < 3.0:
