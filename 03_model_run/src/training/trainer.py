@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Dict, Any, List, Optional
 
 from stable_baselines3.common.base_class import BaseAlgorithm
-from stable_baselines3.common.callbacks import CheckpointCallback, EvalCallback, CallbackList, BaseCallback
+from stable_baselines3.common.callbacks import CheckpointCallback, EvalCallback, CallbackList, BaseCallback, StopTrainingOnNoModelImprovement
 from src.callbacks.wandb_callback import WandbCallback
 from src.callbacks.wandb_eval_callback import WandbEvalCallback
 from src.training.experiment import ExperimentTracker
@@ -78,6 +78,15 @@ class Trainer:
         if self.tracker.use_wandb:
             wandb_callback = WandbCallback()
             callbacks.append(wandb_callback)
+
+        max_no_improvement = training_config.get('early_stopping_patience', 5)
+        min_evals_before_stop = training_config.get('early_stopping_min_evals', 10)
+
+        stop_training_callback = StopTrainingOnNoModelImprovement(
+            max_no_improvement_evals=max_no_improvement,
+            min_evals=min_evals_before_stop,
+            verbose=1
+        )
         
         # Evaluation Callback to periodically evaluate on validation_env and save the best model
         # Only add eval callback if we have a validation environment
@@ -91,6 +100,7 @@ class Trainer:
                     best_model_save_path=str(best_model_save_path),
                     log_path=str(self.results_dir / "validation_logs"),
                     eval_freq=training_config.get('eval_freq', 10000),
+                    callback_after_eval=stop_training_callback,
                     n_eval_episodes=training_config.get('n_eval_episodes', 1),
                     deterministic=True,
                     render=False,
@@ -102,6 +112,7 @@ class Trainer:
                     best_model_save_path=str(best_model_save_path),
                     log_path=str(self.results_dir / "validation_logs"),
                     eval_freq=training_config.get('eval_freq', 10000),
+                    callback_after_eval=stop_training_callback,
                     n_eval_episodes=training_config.get('n_eval_episodes', 1),
                     deterministic=True,
                     render=False,

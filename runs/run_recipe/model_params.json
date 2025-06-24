@@ -49,7 +49,11 @@
     "eval_freq": 10000,
     "_eval_freq_comment": "How often to run validation, in steps",
     "n_eval_episodes": 1,
-    "_n_eval_episodes_comment": "How many full episodes to run for each validation. As currently set to deterministic episodes, more than 1 is not needed."
+    "_n_eval_episodes_comment": "How many full episodes to run for each validation. As currently set to deterministic episodes, more than 1 is not needed.",
+    "early_stopping_patience": 5,
+    "_early_stopping_patience_comment": "How many validation runs to wait before stopping the training if no improvement is observed",
+    "early_stopping_min_evals": 10,
+    "_early_stopping_min_evals_comment": "How many validation runs to wait before starting to check for early stopping"
   },
   "environment": {
     "_comment": "Environment configuration",
