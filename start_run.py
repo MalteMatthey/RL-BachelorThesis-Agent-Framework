@@ -136,7 +136,7 @@ def run_model_training(run_folder_name: str, use_wandb: bool = True, resume: boo
         result = train_main(str(run_folder_path), "model_params.json", use_wandb=False, checkpoint_path=checkpoint_path)
     return result
 
-def start_b2_sync_and_wait(config_only: bool = False) -> B2SyncHandler:
+def start_b2_sync_and_wait() -> B2SyncHandler:
     """
     Start B2 synchronization and wait for initial sync to complete.
     
@@ -151,7 +151,7 @@ def start_b2_sync_and_wait(config_only: bool = False) -> B2SyncHandler:
     sync_handler = B2SyncHandler(local_runs_folder=str(runs_folder), quiet=True)
     
     # Start synchronization in background
-    sync_handler.start_sync(config_only)
+    sync_handler.start_sync()
     
     print("Downloading run folders from B2 cloud storage...")
     print("   This may take a moment for the initial sync...")

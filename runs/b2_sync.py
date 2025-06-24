@@ -36,8 +36,6 @@ class B2SyncHandler:
         self.local_runs_folder = Path(local_runs_folder or os.path.dirname(__file__))
         self.remote_runs_prefix = "runs/"
         self.sync_interval = sync_interval
-        # Flag to control config-only download (only top-level files in run folders)
-        self.download_config_only = False
         # State tracking
         self.is_running = False
         self.sync_thread = None
@@ -57,7 +55,7 @@ class B2SyncHandler:
         # Ensure local runs folder exists
         self.local_runs_folder.mkdir(exist_ok=True)
         
-    def start_sync(self, download_config_only: bool = False):
+    def start_sync(self):
         """Start the synchronization service"""
         if self.is_running:
             self.logger.warning("Sync service is already running")
@@ -65,9 +63,6 @@ class B2SyncHandler:
             
         self.is_running = True
         self.logger.info("Starting B2 synchronization service")
-        
-        # Set config-only download mode for this sync
-        self.download_config_only = download_config_only
         
         # Initial sync - download all runs from B2
         self._initial_sync()
@@ -207,7 +202,7 @@ class B2SyncHandler:
                     run_folders.add(folder_name)
                       # Download each run folder (excluding results)
             for folder_name in run_folders:
-                self._download_run_folder(folder_name, exclude_results=True)
+                self._download_run_folder(folder_name, exclude_subfolders=True)
                 
             self.logger.info(f"Initial sync completed. Downloaded {len(run_folders)} run folders")
             self._initial_sync_completed = True  # Mark initial sync as complete
@@ -216,7 +211,7 @@ class B2SyncHandler:
             self.logger.error(f"Error during initial sync: {e}")
             self._retry_operation(self._initial_sync)
             
-    def _download_run_folder(self, folder_name: str, exclude_results: bool = True):
+    def _download_run_folder(self, folder_name: str, exclude_subfolders: bool = True):
         """Download a specific run folder from B2"""
         try:
             remote_folder_path = f"{self.remote_runs_prefix}{folder_name}/"
@@ -226,13 +221,10 @@ class B2SyncHandler:
             all_files = self.b2_handler.list_files(remote_folder_path)
             
             # Filter out results files if needed
-            if exclude_results:
-                filtered_files = [f for f in all_files if 'results' not in f.lower()]
+            if exclude_subfolders:
+                filtered_files = [f for f in all_files if '/' not in f[len(remote_folder_path):]]
             else:
                 filtered_files = all_files
-            # If config-only mode, only keep top-level files (no slashes in relative path)
-            if self.download_config_only:
-                filtered_files = [f for f in filtered_files if '/' not in f[len(remote_folder_path):]]
             
             # Download filtered files
             for file_name in filtered_files:
@@ -301,7 +293,7 @@ class B2SyncHandler:
                 remote_files = self.b2_handler.list_files(f"{self.remote_runs_prefix}{run_folder_name}/")
                 if len(remote_files) > 0:
                     self.logger.info(f"File deletion in {run_folder_name} detected, restoring from B2.")
-                    self._download_run_folder(run_folder_name, exclude_results=True)
+                    self._download_run_folder(run_folder_name, exclude_subfolders=True)
                 return
 
             if run_folder_path.exists():
@@ -322,7 +314,7 @@ class B2SyncHandler:
                 remote_files = self.b2_handler.list_files(f"{self.remote_runs_prefix}{run_folder_name}/")
                 if len(remote_files) > 0:
                     self.logger.info(f"Folder deleted locally, re-downloading: {run_folder_name}")
-                    self._download_run_folder(run_folder_name, exclude_results=True)
+                    self._download_run_folder(run_folder_name, exclude_subfolders=True)
                 
         except (ValueError, IndexError):
             # File is not in a run folder structure
@@ -369,7 +361,7 @@ class B2SyncHandler:
         
         for missing_folder in missing_folders:
             self.logger.info(f"Downloading missing folder: {missing_folder}")
-            self._download_run_folder(missing_folder, exclude_results=True)
+            self._download_run_folder(missing_folder, exclude_subfolders=True)
     
     def _folder_needs_processing(self, folder_path: Path) -> bool:
         """Check if a folder needs to be processed (uploaded/renamed)"""
@@ -419,7 +411,7 @@ class B2SyncHandler:
             elif missing_local_files:
                 # Local is missing files - download them first, don't process as "new folder"
                 self.logger.info(f"Folder {folder_name} missing {len(missing_local_files)} files, re-downloading")
-                self._download_run_folder(folder_name, exclude_results=True)
+                self._download_run_folder(folder_name, exclude_subfolders=True)
                 return False
             else:
                 # Files are the same
@@ -456,7 +448,7 @@ class B2SyncHandler:
                         f"Conflict detected for '{folder_name}'. Remote has files not present locally. "
                         "Local changes will not be uploaded. Syncing from remote to get the latest version."
                     )
-                    self._download_run_folder(folder_name, exclude_results=True)
+                    self._download_run_folder(folder_name, exclude_subfolders=True)
                 else:
                     # No obvious conflict, proceed with uploading local changes.
                     self.logger.info(f"Folder '{folder_name}' exists in B2, uploading file updates.")

@@ -187,8 +187,8 @@ if __name__ == "__main__":
     parser.add_argument("--sweep_dir", type=str, required=True)
     args, _ = parser.parse_known_args()
 
-    sync_handler = start_b2_sync_and_wait(config_only=True)
-    
-    run_sweep_trial(Path(args.sweep_dir))
-
-    sync_handler.stop_sync()
+    sync_handler = start_b2_sync_and_wait()
+    try:
+        run_sweep_trial(Path(args.sweep_dir))
+    finally:
+        sync_handler.stop_sync()
