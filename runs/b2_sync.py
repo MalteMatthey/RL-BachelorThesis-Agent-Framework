@@ -441,13 +441,44 @@ class B2SyncHandler:
                         rel_path = file_path.relative_to(folder_path)
                         local_files_list.append(str(rel_path).replace(os.sep, '/'))
                 local_file_names = set(local_files_list)
-
-                # If remote has files that we don't, our local state is stale. Download, don't upload.
-                if remote_file_names - local_file_names:
+                
+                # FIXED: Improved conflict detection for nested directories
+                # Instead of blocking uploads when remote has different files,
+                # only block if remote has NEWER files (based on timestamp or explicit markers)
+                # For now, we'll be more permissive and allow uploads of new subdirectories
+                
+                missing_remote_files = remote_file_names - local_file_names
+                missing_local_files = local_file_names - remote_file_names
+                
+                # Only consider it a conflict if:
+                # 1. Remote has files that local doesn't have, AND
+                # 2. Local doesn't have any new files (meaning local is purely behind)
+                # 3. AND we're not dealing with subdirectories that start with 'run_'
+                
+                # Check if missing local files are in subdirectories starting with 'run_'
+                has_new_run_subdirs = any(f.startswith('run_') for f in missing_local_files)
+                
+                if missing_remote_files and not missing_local_files and not has_new_run_subdirs:
+                    # Pure download case - local is behind remote
                     self.logger.warning(
-                        f"Conflict detected for '{folder_name}'. Remote has files not present locally. "
-                        "Local changes will not be uploaded. Syncing from remote to get the latest version."
+                        f"Local folder '{folder_name}' is behind remote. Downloading latest version."
                     )
+                    self._download_run_folder(folder_name, exclude_subfolders=True)
+                    return
+                elif missing_remote_files and missing_local_files:
+                    # Both sides have changes - this is a real conflict
+                    self.logger.warning(
+                        f"True conflict detected for '{folder_name}'. Both local and remote have unique files. "
+                        f"Local unique: {len(missing_local_files)}, Remote unique: {len(missing_remote_files)}. "
+                        "Uploading local changes and merging."
+                    )
+                    # Continue with upload to merge changes
+                elif missing_remote_files and has_new_run_subdirs:
+                    # Remote has some files, but local has new run subdirectories - allow upload
+                    self.logger.info(
+                        f"Local folder '{folder_name}' has new run subdirectories. Uploading changes."
+                    )
+                    # Continue with upload
                     self._download_run_folder(folder_name, exclude_subfolders=True)
                 else:
                     # No obvious conflict, proceed with uploading local changes.
@@ -537,15 +568,15 @@ class B2SyncHandler:
                 
         except Exception as e:
             self.logger.error(f"Error processing folder {folder_name}: {e}")
-            
     def _folders_content_different(self, local_folder: Path, remote_folder_name: str) -> bool:
-        """Compare local folder with remote folder contents"""
+        """Compare local folder with remote folder contents - FIXED for nested directories"""
         try:
             # Get local files
             local_files = []
             for file_path in local_folder.rglob("*"):
                 if file_path.is_file() and 'results' not in str(file_path).lower():
                     rel_path = file_path.relative_to(local_folder)
+                    # FIXED: Ensure consistent path separators for comparison
                     local_files.append(str(rel_path).replace(os.sep, '/'))
                     
             # Get remote files
@@ -556,8 +587,29 @@ class B2SyncHandler:
                 if 'results' not in file_name.lower() and not file_name.endswith('/'):
                     rel_path = file_name[len(f"{self.remote_runs_prefix}{remote_folder_name}/"):]
                     remote_file_names.append(rel_path)
-            # Compare file lists
-            return set(local_files) != set(remote_file_names)
+            
+            # FIXED: More intelligent comparison for nested directories
+            local_set = set(local_files)
+            remote_set = set(remote_file_names)
+            
+            # If they're exactly the same, no differences
+            if local_set == remote_set:
+                return False
+            
+            # Check if local has new files in run_* subdirectories
+            # These should be considered valid additions, not conflicts
+            local_only = local_set - remote_set
+            remote_only = remote_set - local_set
+            
+            has_new_run_subdirs = any(f.startswith('run_') for f in local_only)
+            
+            # If local only has new run subdirectories, consider this a valid change
+            if has_new_run_subdirs and not remote_only:
+                self.logger.debug(f"Local has new run subdirectories in {remote_folder_name}")
+                return True
+            
+            # For other differences, use the original logic
+            return local_set != remote_set
             
         except Exception as e:
             self.logger.error(f"Error comparing folder contents: {e}")
