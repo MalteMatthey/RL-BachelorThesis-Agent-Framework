@@ -130,7 +130,7 @@ def run_sweep_trial(sweep_dir: Path):
         dev_df.iloc[train_idx].to_parquet(fold_dir / "processed_features_train.parquet")
         dev_df.iloc[val_idx].to_parquet(fold_dir / "processed_features_val.parquet")
         
-    fold_dirs.append(fold_dir)
+        fold_dirs.append(fold_dir)
 
     
     
@@ -152,10 +152,17 @@ def run_sweep_trial(sweep_dir: Path):
             )
             # Parse final score
             score = -1e9
+            logger.info(f"Subprocess stdout for {fold_dir.name}:")
             for line in process.stdout.splitlines():
+                logger.info(f"  {line}")
                 if "FINAL_VALIDATION_SCORE:" in line:
                     score = float(line.split(":")[1].strip())
                     logger.info(f"Extracted score for {fold_dir.name}: {score}")
+                    break
+            
+            if score == -1e9:
+                logger.warning(f"No FINAL_VALIDATION_SCORE found in output for {fold_dir.name}")
+                
             fold_scores.append(score)
             # Log individual fold score without committing
             aggregator_run.log({f"fold_{fold_dir.name[-1]}_score": score}, commit=False)

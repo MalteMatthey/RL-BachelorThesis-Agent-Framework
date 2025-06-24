@@ -146,22 +146,27 @@ def main(
         
         logger.info("5. Starting training...")
         trainer.train()
-
         # 6. Finalize Run
         logger.info("6. Finalizing run...")
         best_model_path = trainer.evaluate_and_save()
+        best_validation_score = trainer.get_best_validation_score()
 
         logger.info("=== Training completed successfully! ===")
         if tracker.url:
             logger.info(f"📊 View training results at: {tracker.url}")
         
-        return {
+        result = {
             "success": True, 
             "best_model_path": str(best_model_path), 
             "wandb_url": tracker.url,
             "total_timesteps": model_params["training"]["total_timesteps"],
             "algorithm": model_params["algorithm"]["name"]
         }
+        
+        if best_validation_score is not None:
+            result["best_validation_score"] = best_validation_score
+            
+        return result
 
     except Exception as e:
         logger.error(f"Training pipeline failed: {e}", exc_info=True)

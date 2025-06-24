@@ -52,6 +52,7 @@ class Trainer:
         self.tracker = tracker
         self.is_resuming = is_resuming
         self.best_model_path: Optional[Path] = None
+        self.eval_callback: Optional[BaseCallback] = None
 
     def _setup_callbacks(self) -> CallbackList:
         """
@@ -83,11 +84,9 @@ class Trainer:
         if self.validation_env is not None:
             best_model_save_path = self.results_dir / "best_model"
             best_model_save_path.mkdir(exist_ok=True)
-            
             # Create a custom eval callback that also logs to W&B
-            eval_callback: BaseCallback
             if self.tracker.use_wandb:
-                eval_callback = WandbEvalCallback(
+                self.eval_callback = WandbEvalCallback(
                     self.validation_env,
                     best_model_save_path=str(best_model_save_path),
                     log_path=str(self.results_dir / "validation_logs"),
@@ -98,7 +97,7 @@ class Trainer:
                     verbose=1,
                 )
             else:
-                eval_callback = EvalCallback(
+                self.eval_callback = EvalCallback(
                     self.validation_env,
                     best_model_save_path=str(best_model_save_path),
                     log_path=str(self.results_dir / "validation_logs"),
@@ -108,7 +107,7 @@ class Trainer:
                     render=False,
                     verbose=1,
                 )
-            callbacks.append(eval_callback)
+            callbacks.append(self.eval_callback)
             logger.info("Added evaluation callback for validation environment")
         else:
             logger.warning("No validation environment provided. Skipping evaluation callback.")
@@ -172,6 +171,18 @@ class Trainer:
         self.best_model_path = self.results_dir / "best_model" / "best_model.zip"
         logger.info(f"🏆 Best model identified during training: {self.best_model_path}")
         logger.info("Training completed successfully!")
+
+    def get_best_validation_score(self) -> Optional[float]:
+        """
+        Gets the best validation score from the evaluation callback.
+        
+        Returns:
+            The best validation score if available, None otherwise
+        """
+        if self.eval_callback is not None:
+            if hasattr(self.eval_callback, 'best_mean_reward'):
+                return float(self.eval_callback.best_mean_reward)
+        return None
 
     def evaluate_and_save(self) -> Path:
         """
