@@ -3,6 +3,7 @@ Enhanced model training script with modular architecture.
 Provides experiment tracking and clean separation of concerns.
 """
 import sys
+import os
 import json
 import logging
 from pathlib import Path
@@ -31,7 +32,10 @@ def main(
     run_folder_name: str = "run_recipe", 
     config_file_name: str = "model_params.json", 
     use_wandb: bool = True,
-    checkpoint_path: Optional[str] = None
+    checkpoint_path: Optional[str] = None,
+    wandb_group: Optional[str] = None,
+    wandb_job_type: Optional[str] = None,
+    wandb_run_name: Optional[str] = None
 ) -> Dict[str, Any]:
     """
     Main training function to orchestrate the RL training pipeline.
@@ -93,6 +97,9 @@ def main(
             use_wandb=use_wandb,
             project_name="household-battery-rl",
             config=wandb_config,
+            group=wandb_group,
+            job_type=wandb_job_type,
+            run_name=wandb_run_name,
             tags=["reinforcement-learning", "battery-control", "household-energy"],
             notes=f"Training {model_params['algorithm']['name']} agent for household battery control",
             resume_run_id=resume_run_id

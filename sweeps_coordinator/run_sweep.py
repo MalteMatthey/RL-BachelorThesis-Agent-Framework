@@ -30,10 +30,21 @@ BASE_RUN_CONFIG_DIR = Path("runs/run_recipe") # Folder with base configs
 NUM_FOLDS = 4
 
 def run_sweep_trial(sweep_dir: Path):
-    aggregator_run = wandb.init()
-    hparams = wandb.config
+    # Create temporary run for getting group name and sweep ID
+    temp_run = wandb.init(settings=wandb.Settings(silent=True))
+    trial_name = temp_run.name
+    sweep_id = temp_run.sweep_id
+    temp_run.finish()
+
     # Define a unique group name for all fold runs
-    group_name = f"sweep_{aggregator_run.sweep_id}_{aggregator_run.name}"
+    group_name = f"sweep_{sweep_id}_{trial_name}"
+
+    aggregator_run = wandb.init(
+        group=group_name,
+        job_type="aggregator",
+        name=f"{trial_name}_aggregator"
+    )
+    hparams = aggregator_run.config
 
     # 1. Create a unique directory for this trial
     trial_dir = Path.cwd() / sweep_dir / f"run_{aggregator_run.name}"

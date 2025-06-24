@@ -14,6 +14,9 @@ class ExperimentTracker:
         use_wandb: bool, 
         project_name: str, 
         config: dict, 
+        group: Optional[str] = None,
+        job_type: Optional[str] = None,
+        run_name: Optional[str] = None,
         tags: Optional[List[str]] = None, 
         notes: Optional[str] = None,
         resume_run_id: Optional[str] = None
@@ -42,10 +45,13 @@ class ExperimentTracker:
                 config=config
             )
         else:
+            final_run_name = run_name or f"{config.get('run_name', 'default')}_{algorithm_name}"
             self.run = wandb.init(
                 project=project_name,
                 config=config,
-                name=f"{config.get('run_name', 'default')}_{algorithm_name}",
+                group=group,
+                job_type=job_type,
+                name=final_run_name,
                 tags=tags or ["reinforcement-learning", "battery-control", "household-energy"],
                 notes=notes or f"Training {algorithm_name} agent for household battery control"
             )

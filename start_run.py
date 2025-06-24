@@ -17,6 +17,7 @@ Interactive flags during run selection:
 """
 import json
 import sys
+import os
 import re
 import time
 from pathlib import Path
@@ -129,8 +130,30 @@ def run_model_training(run_folder_name: str, use_wandb: bool = True, resume: boo
     
     # Use W&B version if available and requested
     if use_wandb:
+        
+        # Check for W&B environment variables
+        # This allows the script to detect W&B settings if run in a W&B environment
+        group = os.getenv("WANDB_GROUP")
+        job_type = os.getenv("WANDB_JOB_TYPE")
+        run_name = os.getenv("WANDB_RUN_NAME")
+
+        if group:
+            print(f"Detected W&B Group from environment: {group}")
+        if job_type:
+            print(f"Detected W&B Job Type from environment: {job_type}")
+        if run_name:
+            print(f"Detected W&B Run Name from environment: {run_name}")
+        
         print("Using Weights & Biases for advanced tracking!")
-        result = train_main(str(run_folder_path), "model_params.json", use_wandb=True, checkpoint_path=checkpoint_path)
+        result = train_main(
+            run_folder_name=str(run_folder_name),
+            config_file_name="model_params.json",
+            use_wandb=True,
+            checkpoint_path=checkpoint_path,
+            wandb_group=group,
+            wandb_job_type=job_type,
+            wandb_run_name=run_name
+        )
     else:
         print("Using local model run without W&B tracking.")
         result = train_main(str(run_folder_path), "model_params.json", use_wandb=False, checkpoint_path=checkpoint_path)
