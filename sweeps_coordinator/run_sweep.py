@@ -49,8 +49,6 @@ def run_sweep_trial(sweep_dir: Path):
     )
     hparams = aggregator_run.config
 
-    aggregator_run.config.update(dict(hparams), allow_val_change=True)
-
     with open(sweep_dir / "sweep.yaml", 'r') as f:
         sweep_config = yaml.safe_load(f)
 
