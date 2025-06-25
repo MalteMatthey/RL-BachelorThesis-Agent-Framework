@@ -56,7 +56,10 @@ def build_model_params(sweep_config: Dict[str, Any], hparams: Dict[str, Any], ru
 
     # Handle shared vs. separate networks for actor-critic algorithms
     if algo in ACTOR_CRITIC_ALGS:
-        if hparams.get('use_shared_network', True): # Default to shared
+        if algo in ['SAC', 'TD3']:
+            # For SAC and TD3, must provide dict with 'pi' and 'qf' keys
+            final_net_arch = dict(pi=base_net_arch, qf=base_net_arch)
+        elif hparams.get('use_shared_network', True): # Default to shared
             final_net_arch = base_net_arch
         else:
             final_net_arch = dict(pi=base_net_arch, vf=base_net_arch)
