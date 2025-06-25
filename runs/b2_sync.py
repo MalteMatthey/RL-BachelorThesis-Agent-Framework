@@ -220,11 +220,18 @@ class B2SyncHandler:
             # Get all files in the remote folder
             all_files = self.b2_handler.list_files(remote_folder_path)
             
-            # Filter out results files if needed
-            if exclude_subfolders:
-                filtered_files = [f for f in all_files if '/' not in f[len(remote_folder_path):]]
-            else:
-                filtered_files = all_files
+            filtered_files = []
+            for f in all_files:
+                rel_path = f[len(remote_folder_path):]
+                # Always include feature_configs subfolder and its files
+                if rel_path.startswith('feature_configs/'):
+                    filtered_files.append(f)
+                elif exclude_subfolders:
+                    # Only include files in the root (no subfolders)
+                    if '/' not in rel_path:
+                        filtered_files.append(f)
+                else:
+                    filtered_files.append(f)
             
             # Download filtered files
             for file_name in filtered_files:

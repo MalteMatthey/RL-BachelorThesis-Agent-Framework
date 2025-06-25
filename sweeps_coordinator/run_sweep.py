@@ -11,6 +11,7 @@ import wandb
 from sklearn.model_selection import KFold
 import subprocess
 import os
+import time
 
 from sweeps_feature_builder import build_features_config
 from sweeps_model_params_builder import validate_hparams, build_model_params
@@ -173,6 +174,7 @@ if __name__ == "__main__":
     args, _ = parser.parse_known_args()
 
     sync_handler = start_b2_sync_and_wait()
+    time.sleep(3)  # Allow some time for sync to stabilize
     try:
         run_sweep_trial(Path(args.sweep_dir))
     finally:

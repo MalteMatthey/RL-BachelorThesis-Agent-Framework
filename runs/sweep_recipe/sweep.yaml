@@ -87,8 +87,6 @@ parameters:
     max: 0.999
   use_sde: # For continuous action spaces (PPO, SAC, TD3)
     values: [true, false]
-  max_grad_norm: # Gradient clipping threshold
-    values: [0.5, 1, 5, 10]
 
   # 4. DQN-specific hyperparameters
   # ===============================
@@ -110,6 +108,10 @@ parameters:
     max: 0.1
   dqn_target_update_interval:
     values: [500, 1000, 2000, 5000]
+  dqn_max_grad_norm:
+    distribution: uniform
+    min: 1.0
+    max: 20.0
 
   # 5. PPO-specific hyperparameters
   # ===============================
@@ -143,6 +145,10 @@ parameters:
     distribution: uniform
     min: 0.25
     max: 0.75
+  ppo_max_grad_norm:
+    distribution: uniform
+    min: 0.1
+    max: 5.0
 
   # 6. Off-Policy (SAC/TD3/DQN) shared hyperparameters
   # ==================================================

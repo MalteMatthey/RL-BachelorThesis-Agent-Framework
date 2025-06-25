@@ -63,7 +63,6 @@ def build_model_params(sweep_config: Dict[str, Any], hparams: Dict[str, Any], ru
     else: # For DQN, it's always a simple list structure
         final_net_arch = base_net_arch
 
-
     # --- 2. Build `sb3_params` dictionary based on the selected algorithm ---
     sb3_params = {
         "_comment": f"Parameters passed directly to the SB3 {algo} constructor",
@@ -71,7 +70,6 @@ def build_model_params(sweep_config: Dict[str, Any], hparams: Dict[str, Any], ru
         # Select the correct learning rate for the chosen algorithm
         "learning_rate": hparams[f"{algo_prefix}_learning_rate"],
         "gamma": hparams['gamma'],
-        "max_grad_norm": hparams['max_grad_norm'],
         "verbose": sweep_config['training_params']['verbose'],
     }
 
@@ -91,6 +89,7 @@ def build_model_params(sweep_config: Dict[str, Any], hparams: Dict[str, Any], ru
     # Add algorithm-specific parameters
     if algo == 'DQN':
         sb3_params.update({
+            "max_grad_norm": hparams["dqn_max_grad_norm"],
             "target_update_interval": hparams['dqn_target_update_interval'],
             "exploration_fraction": hparams['dqn_exploration_fraction'],
             "exploration_initial_eps": 1.0, # This is a fixed value from the YAML
@@ -98,6 +97,7 @@ def build_model_params(sweep_config: Dict[str, Any], hparams: Dict[str, Any], ru
         })
     elif algo == 'PPO':
         sb3_params.update({
+            "max_grad_norm": hparams["ppo_max_grad_norm"],
             "n_steps": hparams['ppo_n_steps'],
             "batch_size": hparams['ppo_batch_size'],
             "n_epochs": hparams['ppo_n_epochs'],
@@ -174,44 +174,3 @@ def build_model_params(sweep_config: Dict[str, Any], hparams: Dict[str, Any], ru
         del model_params["environment"]["action_space"]["actions"]
 
     return model_params
-
-# Example usage (for testing purposes)
-if __name__ == '__main__':
-    # Load the sweep configuration from the YAML file
-    with open('sweep.yaml', 'r') as f:
-        # Note: Using SafeLoader is best practice
-        full_sweep_config = yaml.safe_load(f)
-
-    # Simulate a set of hyperparameters that a sweep agent might provide for a DQN run
-    simulated_hparams_dqn = {
-        'algorithm': 'DQN',
-        'action_strategy': ["idle", "charge_surplus", "discharge_to_load"],
-        'activation_fn': 'leaky_relu',
-        'gamma': 0.99,
-        'max_grad_norm': 10,
-        'dqn_learning_rate': 0.0005,
-        'dqn_net_arch_layers': 3,
-        'dqn_net_arch_size': 128,
-        'dqn_target_update_interval': 1000,
-        'dqn_exploration_fraction': 0.3,
-        'dqn_exploration_final_eps': 0.05,
-        'off_policy_buffer_size': 100000,
-        'off_policy_batch_size': 64,
-        'learning_starts': 1000,
-        'off_policy_train_freq': 4,
-        'off_policy_gradient_steps': 1,
-        'standardize_features': True
-        # ... other params would be here
-    }
-
-    # Simulate validation sets from a k-fold split
-    simulated_validation_sets = [
-      {"start": "2023-07-01T00:00:00Z", "end": "2023-07-31T23:59:59Z"},
-      {"start": "2023-09-01T00:00:00Z", "end": "2023-09-30T23:59:59Z"}
-    ]
-    
-    # Build the final parameters
-    final_params = build_model_params(full_sweep_config, simulated_hparams_dqn, "ExampleDQNRun", simulated_validation_sets)
-
-    # Print the resulting JSON to verify its structure
-    print(json.dumps(final_params, indent=2))
