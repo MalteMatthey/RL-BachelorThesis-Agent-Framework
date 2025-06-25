@@ -13,6 +13,7 @@ import subprocess
 import os
 
 from sweeps_feature_builder import build_features_config
+from sweeps_model_params_builder import validate_hparams, build_model_params
 
 # Adding the folder to the path and importing the module directly.
 sys.path.append(str(Path(__file__).resolve().parents[1] / '02_feature_engineering'))
@@ -28,6 +29,8 @@ logger = logging.getLogger(__name__)
 # --- CONFIGURATION ---
 BASE_RUN_CONFIG_DIR = Path("runs/run_recipe") # Folder with base configs
 NUM_FOLDS = 4
+INVALID_CONFIG_PENALTY = -3000.0
+FAILED_RUN_PENALTY = -3000.0
 
 def run_sweep_trial(sweep_dir: Path):
     # Create temporary run for getting group name and sweep ID
@@ -46,66 +49,38 @@ def run_sweep_trial(sweep_dir: Path):
     )
     hparams = aggregator_run.config
 
+    aggregator_run.config.update(dict(hparams), allow_val_change=True)
+
+    with open(sweep_dir / "sweep.yaml", 'r') as f:
+        sweep_config = yaml.safe_load(f)
+
+    if validate_hparams(hparams) is False:
+        logger.error("Invalid hyperparameters detected. Exiting trial.")
+        aggregator_run.tags = aggregator_run.tags + ("invalid-config",)
+        aggregator_run.log({"avg_cv_score": INVALID_CONFIG_PENALTY})
+        aggregator_run.finish(exit_code=1)
+        return
+
     # 1. Create a unique directory for this trial
     trial_dir = Path.cwd() / sweep_dir / f"run_{aggregator_run.name}"
     trial_dir.mkdir(parents=True, exist_ok=True)
     logger.info(f"Created output directory for trial: {trial_dir}")
 
-    # 2. Load sweep config to get the fixed test_set definition
-    with open(sweep_dir / "sweep.yaml", 'r') as f:
-        sweep_config = yaml.safe_load(f)
-    test_set_definition = sweep_config['test_sets']
-
-    # 3. Dynamically create config files for this trial
+    # 4. Dynamically create config files for this trial
     # features.json
-    trial_features_config = build_features_config(
-        base_config_path=BASE_RUN_CONFIG_DIR / "features.json",
-        use_time_features=hparams.use_time_features,
-        use_aggregation_features=hparams.use_aggregation_features,
-        use_lag_features=hparams.use_lag_features
-    )
+    trial_features_config = build_features_config(hparams, sweep_dir / "feature_configs")
     trial_features_path = trial_dir / "features.json"
     with open(trial_features_path, 'w') as f:
         json.dump(trial_features_config, f, indent=4)
     
     # model_params.json
-    with open(BASE_RUN_CONFIG_DIR / "model_params.json", 'r') as f:
-        model_params = json.load(f)
-    
-    # Update with HPs
-    algo_name = hparams.algorithm.upper()
-    model_params["algorithm"]["name"] = algo_name
-    model_params["run_name"] = f"sweep_{aggregator_run.sweep_id}_{aggregator_run.name}"
-    model_params["standardize_features"] = hparams.standardize_features
-
-    trial_sb3_params = {
-        "policy": "MlpPolicy",
-        "learning_rate": hparams.learning_rate,
-        "gamma": hparams.gamma,
-        "verbose": 0
-    }
-
-    if algo_name == "PPO":
-        if hasattr(hparams, "clip_range"):
-            trial_sb3_params["clip_range"] = hparams.clip_range
-        trial_sb3_params["n_steps"] = model_params.get("sb3_params", {}).get("n_steps", 2048)
-    elif algo_name == "SAC":
-        if hasattr(hparams, "tau"):
-            trial_sb3_params["tau"] = hparams.tau
-        trial_sb3_params["buffer_size"] = model_params.get("sb3_params", {}).get("buffer_size", 100_000)
-        trial_sb3_params["learning_starts"] = model_params.get("sb3_params", {}).get("learning_starts", 100)
-
-    model_params["sb3_params"] = trial_sb3_params
-    model_params["policy_kwargs"]["net_arch"] = [hparams.net_arch_layer_size] * 2
-    
-    # Set the split config correctly for the FE script
-    model_params["split"] = {"test_sets": test_set_definition, "validation_sets": []}
-
+    trial_model_params_config = build_model_params(sweep_config, hparams, aggregator_run.name)
     trial_model_params_path = trial_dir / "model_params.json"
     with open(trial_model_params_path, 'w') as f:
-        json.dump(model_params, f, indent=4)
+        json.dump(trial_model_params_config, f, indent=4)
     logger.info(f"Generated dynamic config files for trial {aggregator_run.name}")
-    # 4. Run the feature engineering pipeline ONCE for the trial
+    
+    # 5. Run the feature engineering pipeline ONCE for the trial
     logger.info("--- Starting Feature Engineering for Trial ---")
     try:
         # Use relative path from project root to avoid double "runs" directory
@@ -114,18 +89,19 @@ def run_sweep_trial(sweep_dir: Path):
         
         # Directly and cleanly call the feature engineering main function
         feature_engineering_main(
-            data_folder_name=model_params['data_folder_name'], # From base config
+            data_folder_name=trial_model_params_config['data_folder_name'], # From base config
             run_folder_name=str(trial_dir.relative_to(Path.cwd() / 'runs')), # Output to the new trial directory
             standardize=hparams.standardize_features,
-            split=model_params['split']
+            split=trial_model_params_config['split']
         )
         logger.info(f"Feature Engineering complete for trial. Results are in {trial_dir}")
     except Exception as e:
         logger.error(f"Feature engineering failed for trial {aggregator_run.name}: {e}", exc_info=True)
+        aggregator_run.log({"avg_cv_score": FAILED_RUN_PENALTY})
         aggregator_run.finish(exit_code=1)
         return
 
-    # 5. Prepare K-Fold subdirectories
+    # 6. Prepare K-Fold subdirectories
     dev_df = pd.read_parquet(trial_dir / "processed_features_combined_train_val.parquet")
     kf = KFold(n_splits=NUM_FOLDS, shuffle=False)
     
@@ -148,7 +124,7 @@ def run_sweep_trial(sweep_dir: Path):
 
     
     
-    # 6. Launch training for each fold
+    # 7. Launch training for each fold
     fold_scores = []
     for fold_dir in fold_dirs:
         logger.info(f"--- Launching Training for {fold_dir.name} ---")
@@ -165,7 +141,7 @@ def run_sweep_trial(sweep_dir: Path):
                 env=process_env, capture_output=True, text=True, check=True
             )
             # Parse final score
-            score = -1e9
+            score = FAILED_RUN_PENALTY
             logger.info(f"Subprocess stdout for {fold_dir.name}:")
             for line in process.stdout.splitlines():
                 logger.info(f"  {line}")
@@ -174,7 +150,7 @@ def run_sweep_trial(sweep_dir: Path):
                     logger.info(f"Extracted score for {fold_dir.name}: {score}")
                     break
             
-            if score == -1e9:
+            if score == FAILED_RUN_PENALTY:
                 logger.warning(f"No FINAL_VALIDATION_SCORE found in output for {fold_dir.name}")
                 
             fold_scores.append(score)
@@ -182,9 +158,9 @@ def run_sweep_trial(sweep_dir: Path):
             aggregator_run.log({f"fold_{fold_dir.name[-1]}_score": score}, commit=False)
         except subprocess.CalledProcessError as e:
             logger.error(f"Training failed for {fold_dir.name}:\n{e.stderr}")
-            fold_scores.append(-1e9)
+            fold_scores.append(FAILED_RUN_PENALTY)
 
-    # 7. Aggregate and log final results in aggregator run
+    # 8. Aggregate and log final results in aggregator run
     if fold_scores:
         avg_cv_score = np.mean(fold_scores)
         std_cv_score = np.std(fold_scores)

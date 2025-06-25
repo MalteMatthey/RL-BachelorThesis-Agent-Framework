@@ -1,0 +1,20 @@
+{
+    "feature_engineering_pipeline": [
+        {
+            "name": "AggregationFeatures",
+            "params": {
+                "features": {
+                    "obs_solarradiation": { "aggregations": { "mean": { "windows": [6, 24] }, "std": { "windows": [24] } } },
+                    "price_h00_calculated_price_eur_mwh": { "aggregations": { "min": { "windows": [6, 24] }, "max": { "windows": [6, 24] } } }
+                }
+            }
+        },
+        {
+            "name": "LagFeatures",
+            "params": {
+                "features": { "obs_solarradiation_lookahead_mean_24h": { "lags": [6] } }
+            }
+        }
+    ],
+    "raw_feature_selection": []
+}

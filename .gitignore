@@ -22,6 +22,7 @@ raw_data
 
 /runs/*
 !/runs/run_recipe/
+!/runs/sweep_recipe/
 !/runs/b2_sync.py
 !/runs/sync_continuous_cmd_tool.py
 

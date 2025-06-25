@@ -1,0 +1,11 @@
+{
+    "feature_engineering_pipeline": [
+        {
+            "name": "TimeFeatures",
+            "params": {
+                "features": [ "day_of_year_sin", "day_of_year_cos", "day_of_week_sin", "day_of_week_cos" ]
+            }
+        }
+    ],
+    "raw_feature_selection": []
+}
