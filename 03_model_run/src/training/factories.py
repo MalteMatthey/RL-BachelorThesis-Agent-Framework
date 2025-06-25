@@ -7,7 +7,7 @@ from typing import Dict, Any, Optional
 import torch
 import logging
 
-from stable_baselines3 import DQN, PPO, A2C, SAC
+from stable_baselines3 import DQN, PPO, A2C, SAC, TD3
 from stable_baselines3.common.env_checker import check_env
 from stable_baselines3.common.monitor import Monitor
 
@@ -22,7 +22,8 @@ ALGO_MAP = {
     'DQN': DQN,
     'PPO': PPO,
     'A2C': A2C,
-    'SAC': SAC
+    'SAC': SAC,
+    'TD3': TD3
 }
 
 # Activation function mapping
