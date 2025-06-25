@@ -85,7 +85,7 @@ parameters:
     distribution: uniform
     min: 0.95
     max: 0.999
-  use_sde: # For continuous action spaces (PPO, SAC, TD3)
+  use_sde: # For PPO, SAC
     values: [true, false]
 
   # 4. DQN-specific hyperparameters

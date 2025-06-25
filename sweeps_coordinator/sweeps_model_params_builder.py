@@ -114,7 +114,6 @@ def build_model_params(sweep_config: Dict[str, Any], hparams: Dict[str, Any], ru
         })
     elif algo == 'TD3':
          sb3_params.update({
-            "use_sde": hparams.get('use_sde', False),
             "policy_delay": hparams['td3_policy_delay'],
             "target_policy_noise": hparams['td3_target_policy_noise'],
             "target_noise_clip": hparams['td3_target_noise_clip'],
