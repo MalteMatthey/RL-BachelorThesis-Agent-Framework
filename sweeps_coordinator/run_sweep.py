@@ -107,10 +107,17 @@ def run_sweep_trial(sweep_dir: Path):
     fold_dirs = []
     for i, (train_idx, val_idx) in enumerate(kf.split(dev_df)):
         fold_dir = trial_dir / f"fold_{i+1}"
-        fold_dir.mkdir(exist_ok=True)
+        fold_dir.mkdir(parents=True, exist_ok=True)  # Ensure directory exists
         
         # Copy configs to the fold directory
-        shutil.copy(trial_model_params_path, fold_dir / "model_params.json")
+        # -- Update model_params.json with unique run name for this fold
+        with open(trial_model_params_path, 'r') as f:
+            model_params = json.load(f)
+        # Set run_name for this fold using trial_name + fold_i
+        model_params["run_name"] = f"{trial_name}_fold_{i+1}"
+        with open(fold_dir / "model_params.json", 'w') as f:
+            json.dump(model_params, f, indent=4)
+
         shutil.copy(trial_features_path, fold_dir / "features.json")
         if (trial_dir / "household_config.json").exists():
             shutil.copy(trial_dir / "household_config.json", fold_dir / "household_config.json")

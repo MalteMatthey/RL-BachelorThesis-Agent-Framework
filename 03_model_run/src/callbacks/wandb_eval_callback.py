@@ -20,6 +20,14 @@ class WandbEvalCallback(EvalCallback):
     (eval/mean_reward, eval/mean_ep_length) are properly logged to Weights & Biases.
     """
     
+    def __init__(self, *args, **kwargs):
+        """
+        Initialize the WandbEvalCallback.
+        
+        Accepts all parameters that EvalCallback accepts and passes them to the parent class.
+        """
+        super().__init__(*args, **kwargs)
+    
     def _on_step(self) -> bool:
         """
         Override the parent _on_step to add W&B logging.
@@ -116,10 +124,10 @@ class WandbEvalCallback(EvalCallback):
                 self.best_mean_reward = mean_reward
                 # Trigger callback after saving the new best model
                 if self.callback_on_new_best is not None:
-                    return self.callback_on_new_best(locals(), globals())
-
+                    return self.callback_on_new_best.on_step()
+            
             # Trigger callback after each evaluation
-            if self.callback is not None:
-                return self.callback(locals(), globals())
+            if self.callback_after_eval is not None:
+                return self.callback_after_eval.on_step()
 
         return True

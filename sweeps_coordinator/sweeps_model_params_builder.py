@@ -108,11 +108,13 @@ def build_model_params(sweep_config: Dict[str, Any], hparams: Dict[str, Any], ru
             "gae_lambda": hparams['ppo_gae_lambda'],
             "ent_coef": hparams['ppo_ent_coef'],
             "vf_coef": hparams['ppo_vf_coef'],
-            "use_sde": hparams.get('use_sde', False),
+            # Only enable use_sde for continuous action spaces
+            "use_sde": hparams.get('use_sde', False) and hparams['action_strategy'] == "continuous",
         })
     elif algo == 'SAC':
         sb3_params.update({
-            "use_sde": hparams.get('use_sde', False),
+            # Only enable use_sde for continuous action spaces
+            "use_sde": hparams.get('use_sde', False) and hparams['action_strategy'] == "continuous",
             "ent_coef": hparams['sac_ent_coef'],
         })
     elif algo == 'TD3':
