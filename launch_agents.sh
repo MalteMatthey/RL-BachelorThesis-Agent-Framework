@@ -29,6 +29,8 @@ fi
 
 echo "Starting a total of $((${#GPUS[@]} * AGENTS_PER_GPU)) agents..."
 
+source ~/my-rl-env/bin/activate
+
 # Loop over each GPU ID
 for gpu_id in "${GPUS[@]}"; do
     echo "--- Preparing to launch agents for GPU ${gpu_id} ---"
@@ -39,7 +41,7 @@ for gpu_id in "${GPUS[@]}"; do
         # The WANDB_API_KEY is already exported, so it will be inherited.
         # We only need to set the CUDA_VISIBLE_DEVICES for this command.
         echo "Launching agent ${i} on GPU ${gpu_id}..."
-        CUDA_VISIBLE_DEVICES=${gpu_id} wandb agent ${SWEEP_ID} &
+        CUDA_VISIBLE_DEVICES=${gpu_id} python -m wandb agent ${SWEEP_ID} &
         
     done
 done
