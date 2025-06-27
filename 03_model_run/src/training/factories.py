@@ -58,7 +58,7 @@ def create_environment(
     Returns:
         A Stable Baselines 3 VecEnv, or None if the dataset is empty.
     """
-    if data_source.is_empty_dataset():
+    if len(data_source) == 0:
         logger.warning("Environment has empty dataset (0 data points). Skipping environment creation.")
         return None
     
