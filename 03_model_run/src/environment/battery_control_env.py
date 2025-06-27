@@ -66,10 +66,11 @@ class BatteryControlEnv(gym.Env):
             
             # Ensure the episode is not longer than the available data
             if self.episode_length > self.total_data_steps:
-                raise ValueError(
-                    f"Configured episode_length ({self.episode_length}) is greater "
-                    f"than the total available data steps ({self.total_data_steps})."
+                logger.warning(
+                    f"Configured episode_length ({self.episode_length}) is greater than the total available data steps ({self.total_data_steps}). "
+                    f"Falling back to use the maximum available data steps."
                 )
+                self.episode_length = self.total_data_steps
         
         # For sequential evaluation mode
         self._next_sequential_start_step = 0
