@@ -191,7 +191,7 @@ def build_model_params(sweep_config: Dict[str, Any], hparams: Dict[str, Any], ru
                 "type": "continuous" if hparams['action_strategy'] == "continuous" else "discrete",
                 "actions": hparams['action_strategy']
             },
-            "episode_mangement": {
+            "episode_management": {
                 "mode": sweep_config['environment_params']['episode_management']['mode'],
                 "duration_steps": hparams['episode_duration_steps']
             }
