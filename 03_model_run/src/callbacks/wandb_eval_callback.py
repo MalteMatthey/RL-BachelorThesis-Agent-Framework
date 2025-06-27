@@ -43,6 +43,10 @@ class WandbEvalCallback(EvalCallback):
         
         # If it's time to evaluate, add our custom W&B logging
         if self.eval_freq > 0 and self.n_calls % self.eval_freq == 0:
+            logger.info(f"Running evaluation at step {self.num_timesteps} with eval_freq={self.eval_freq}")
+            logger.info(f"n_eval_episodes: {self.n_eval_episodes}")
+            logger.info(f"episode_length: {self.evaluations_length[-1] if self.evaluations_length else 'N/A'}")
+            
             # Increment the evaluation event counter
             self.eval_count += 1
             
