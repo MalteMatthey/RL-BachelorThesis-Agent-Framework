@@ -383,7 +383,7 @@ def run_pipeline(run_folder_name: str, use_wandb: bool = True, resume: bool = Fa
             best_score = model_result.get('best_validation_score')
             if best_score is not None:
                 # This is the structured output the sweep coordinator will look for
-                print(f"FINAL_VALIDATION_SCORE: {best_score}")
+                print(f"FINAL_VALIDATION_SCORE_PER_STEP: {best_score}")
         return model_result
         
     except Exception as e:

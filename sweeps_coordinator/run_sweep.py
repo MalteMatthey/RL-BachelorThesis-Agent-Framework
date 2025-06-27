@@ -8,7 +8,7 @@ import argparse
 import pandas as pd
 import numpy as np
 import wandb
-from sklearn.model_selection import KFold
+from sklearn.model_selection import TimeSeriesSplit
 import subprocess
 import os
 import time
@@ -102,10 +102,10 @@ def run_sweep_trial(sweep_dir: Path):
 
     # 6. Prepare K-Fold subdirectories
     dev_df = pd.read_parquet(trial_dir / "processed_features_combined_train_val.parquet")
-    kf = KFold(n_splits=NUM_FOLDS, shuffle=False)
+    tscv = TimeSeriesSplit(n_splits=NUM_FOLDS)
     
     fold_dirs = []
-    for i, (train_idx, val_idx) in enumerate(kf.split(dev_df)):
+    for i, (train_idx, val_idx) in enumerate(tscv.split(dev_df)):
         fold_dir = trial_dir / f"fold_{i+1}"
         fold_dir.mkdir(parents=True, exist_ok=True)  # Ensure directory exists
         
@@ -151,13 +151,13 @@ def run_sweep_trial(sweep_dir: Path):
             logger.info(f"Subprocess stdout for {fold_dir.name}:")
             for line in process.stdout.splitlines():
                 logger.info(f"  {line}")
-                if "FINAL_VALIDATION_SCORE:" in line:
+                if "FINAL_VALIDATION_SCORE_PER_STEP:" in line:
                     score = float(line.split(":")[1].strip())
-                    logger.info(f"Extracted score for {fold_dir.name}: {score}")
+                    logger.info(f"Extracted per-step score for {fold_dir.name}: {score}")
                     break
             
             if score == FAILED_RUN_PENALTY:
-                logger.warning(f"No FINAL_VALIDATION_SCORE found in output for {fold_dir.name}")
+                logger.warning(f"No FINAL_VALIDATION_SCORE_PER_STEP found in output for {fold_dir.name}")
                 
             fold_scores.append(score)
             # Log individual fold score without committing

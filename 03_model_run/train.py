@@ -3,7 +3,6 @@ Enhanced model training script with modular architecture.
 Provides experiment tracking and clean separation of concerns.
 """
 import sys
-import os
 import json
 import logging
 from pathlib import Path
@@ -172,6 +171,8 @@ def main(
         
         if best_validation_score is not None:
             result["best_validation_score"] = best_validation_score
+            logger.info(f"Best validation score (per step): {best_validation_score:.6f}")
+            print(f"FINAL_VALIDATION_SCORE_PER_STEP: {best_validation_score:.6f}")
             
         return result
 

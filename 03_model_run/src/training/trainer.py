@@ -4,6 +4,7 @@ Handles the complete training lifecycle including callbacks, evaluation, and sav
 """
 import json
 import logging
+import numpy as np
 from pathlib import Path
 from typing import Dict, Any, List, Optional
 
@@ -183,16 +184,32 @@ class Trainer:
         logger.info(f"🏆 Best model identified during training: {self.best_model_path}")
         logger.info("Training completed successfully!")
 
+    
+    
     def get_best_validation_score(self) -> Optional[float]:
         """
-        Gets the best validation score from the evaluation callback.
+        Gets the best validation score PER STEP from the evaluation callback.
+        This is crucial for hyperparameter tuning since episode length varies.
+        
+        The normalized score is calculated and tracked directly in the WandbEvalCallback
+        to avoid floating-point comparison issues and ensure correctness.
         
         Returns:
-            The best validation score if available, None otherwise
+            The best validation score per step if available, None otherwise
         """
         if self.eval_callback is not None:
-            if hasattr(self.eval_callback, 'best_mean_reward'):
-                return float(self.eval_callback.best_mean_reward)
+            if hasattr(self.eval_callback, 'best_normalized_score'):
+                score = self.eval_callback.best_normalized_score
+                if score != -np.inf:
+                    logger.info(f"Best validation score per step: {score:.6f}")
+                    return float(score)
+                else:
+                    logger.warning("No valid normalized validation score found (score is -inf)")
+            else:
+                logger.warning("Evaluation callback does not have best_normalized_score attribute")
+        else:
+            logger.warning("No evaluation callback available")
+        
         return None
 
     def evaluate_and_save(self) -> Path:

@@ -1,5 +1,3 @@
-import yaml
-import json
 import logging
 from typing import Dict, Any, Optional
 
@@ -12,6 +10,27 @@ CONTINUOUS_ONLY_ALGS = ['SAC', 'TD3']
 DISCRETE_ONLY_ALGS = ['DQN']
 ACTOR_CRITIC_ALGS = ['PPO', 'SAC', 'TD3']
 OFF_POLICY_ALGS = ['DQN', 'SAC', 'TD3']
+
+
+def calculate_n_eval_episodes(eval_steps: int, episode_duration_steps: int) -> int:
+    """
+    Calculate the number of evaluation episodes based on the target evaluation steps
+    and the episode duration.
+    
+    Args:
+        eval_steps: Target number of steps to run during evaluation
+        episode_duration_steps: Number of steps per episode
+    
+    Returns:
+        Number of episodes needed to approximately reach eval_steps
+    """
+    # Calculate episodes needed, ensuring at least 1 episode
+    n_episodes = max(1, round(eval_steps / episode_duration_steps))
+    
+    logger.debug(f"Calculated {n_episodes} eval episodes from {eval_steps} eval_steps "
+                f"and {episode_duration_steps} episode_duration_steps")
+    
+    return n_episodes
 
 def validate_hparams(hparams: Dict[str, Any]) -> bool:
     """
@@ -152,13 +171,16 @@ def build_model_params(sweep_config: Dict[str, Any], hparams: Dict[str, Any], ru
             "net_arch": final_net_arch,
             "activation_fn": hparams['activation_fn']
         },
-
+        
         "training": {
             "_comment": "Parameters for the model's .learn() method",
             "total_timesteps": sweep_config['training_params']['total_timesteps'],
             "save_freq": sweep_config['training_params']['save_freq'],
             "eval_freq": sweep_config['training_params']['eval_freq'],
-            "n_eval_episodes": sweep_config['training_params']['n_eval_episodes'],
+            "n_eval_episodes": calculate_n_eval_episodes(
+                sweep_config['training_params']['eval_steps'],
+                hparams['episode_duration_steps']
+            ),
             "early_stopping_patience": sweep_config['training_params']['early_stopping']['patience'],
             "early_stopping_min_evals": sweep_config['training_params']['early_stopping']['min_evals'],
         },
@@ -169,7 +191,8 @@ def build_model_params(sweep_config: Dict[str, Any], hparams: Dict[str, Any], ru
                 "type": "continuous" if hparams['action_strategy'] == "continuous" else "discrete",
                 "actions": hparams['action_strategy']
             },
-            "episode_management": sweep_config['environment_params']['episode_management']
+            "episode_management": sweep_config['environment_params']['episode_management'],
+            "episode_duration_steps": hparams['episode_duration_steps']
         }
     }
     

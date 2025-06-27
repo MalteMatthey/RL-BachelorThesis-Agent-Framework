@@ -29,16 +29,15 @@ training_params:
   total_timesteps: 5000000 # Number of training steps
   save_freq: 50000         # How often to save the model
   eval_freq: 10000         # How often to run validation
-  n_eval_episodes: 1       # Number of episodes per validation run (deterministic - more than 1 is not needed)
+  eval_steps: 15000        # Approx. number of steps to run in each eval, calculate n_eval_episodes based on this and chosen episode_duration_steps
   early_stopping:
-    patience: 5            # Stop after 5 evals with no improvement
-    min_evals: 10          # Start checking for early stopping after 10 evals
+    patience: 7            # Stop after 7 evals with no improvement
+    min_evals: 20          # Start checking for early stopping after 20 evals
   verbose: 1               # Verbosity level for algorithm output
 
 environment_params:
   episode_management:
     mode: "random"         # 'random' or 'sequential' sampling of episode start points
-    duration_steps: "max"  # 'max' for full dataset episoded, or an integer for fixed length
 
 # ===================================================================
 # Hyperparameters to Tune (Optimized by the sweep agent)
@@ -48,6 +47,8 @@ parameters:
   # ========================================
   algorithm:
     values: [DQN, PPO, SAC, TD3]
+  episode_duration_steps:
+    values: [96, 672, 2880, 8640] # 96 = 1 day, 672 = 7 days, 2880 = 30 days, 8640 = 90 days
   action_strategy:
     values:
       - "continuous"
