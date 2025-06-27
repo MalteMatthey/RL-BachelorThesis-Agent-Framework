@@ -180,7 +180,7 @@ if __name__ == "__main__":
     parser.add_argument("--sweep_dir", type=str, required=True)
     args, _ = parser.parse_known_args()
 
-    sync_handler = start_b2_sync_and_wait()
+    sync_handler = start_b2_sync_and_wait(initial_only=True)
     time.sleep(3)  # Allow some time for sync to stabilize
     try:
         run_sweep_trial(Path(args.sweep_dir))

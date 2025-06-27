@@ -55,7 +55,7 @@ class B2SyncHandler:
         # Ensure local runs folder exists
         self.local_runs_folder.mkdir(exist_ok=True)
         
-    def start_sync(self):
+    def start_sync(self, initial_only: bool = False):
         """Start the synchronization service"""
         if self.is_running:
             self.logger.warning("Sync service is already running")
@@ -68,13 +68,16 @@ class B2SyncHandler:
         self._initial_sync()
         
         # Start file system watcher
-        self._start_file_watcher()
+        if not initial_only:
+            self._start_file_watcher()
         
-        # Start sync thread
-        self.sync_thread = threading.Thread(target=self._sync_loop, daemon=True)
-        self.sync_thread.start()
+            # Start sync thread
+            self.sync_thread = threading.Thread(target=self._sync_loop, daemon=True)
+            self.sync_thread.start()
         
-        self.logger.info("B2 synchronization service started")
+            self.logger.info("B2 synchronization service started")
+        else:
+            self.logger.info("Initial sync completed, but file watcher is disabled. No further updates will be processed.")
         
     def stop_sync(self):
         """Stop the synchronization service"""
@@ -200,7 +203,7 @@ class B2SyncHandler:
                 if file_name.startswith(self.remote_runs_prefix) and '/' in file_name[len(self.remote_runs_prefix):]:
                     folder_name = file_name[len(self.remote_runs_prefix):].split('/')[0]
                     run_folders.add(folder_name)
-                      # Download each run folder (excluding results)
+            # Download each run folder (excluding results)
             for folder_name in run_folders:
                 self._download_run_folder(folder_name, exclude_subfolders=True)
                 
