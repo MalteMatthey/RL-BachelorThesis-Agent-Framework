@@ -9,7 +9,8 @@ import logging
 
 from stable_baselines3 import DQN, PPO, A2C, SAC, TD3
 from stable_baselines3.common.env_checker import check_env
-from stable_baselines3.common.vec_env import VecEnv, DummyVecEnv, SubprocVecEnv, make_vec_env
+from stable_baselines3.common.vec_env import VecEnv, DummyVecEnv, SubprocVecEnv
+from stable_baselines3.common.env_util import make_vec_env
 
 from src.data.data_source import DataSource
 from src.environment.battery import Battery
