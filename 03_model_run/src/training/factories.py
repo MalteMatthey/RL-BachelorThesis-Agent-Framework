@@ -9,7 +9,7 @@ import logging
 
 from stable_baselines3 import DQN, PPO, A2C, SAC, TD3
 from stable_baselines3.common.env_checker import check_env
-from stable_baselines3.common.monitor import Monitor
+from stable_baselines3.common.vec_env import VecEnv, DummyVecEnv, SubprocVecEnv, make_vec_env
 
 from src.data.data_source import DataSource
 from src.environment.battery import Battery
@@ -42,48 +42,53 @@ def create_environment(
     data_source: DataSource, 
     household_config: Dict[str, Any], 
     env_config: Dict[str, Any], 
-    log_dir: Path
-):
+    log_dir: Path,
+    n_envs: int = 1,
+    should_validate: bool = True
+) -> Optional[VecEnv]:
     """
-    Creates, validates, and wraps the RL environment.
+    Creates, validates, and wraps the RL environment in a VecEnv.
     
     Args:
-        data_source: The data source for the environment
-        household_config: Configuration for the household setup
-        env_config: Environment-specific configuration
-        log_dir: Directory for logging environment data
+        ...
+        n_envs (int): The number of parallel environments.
+        should_validate (bool): If True, runs check_env on a sample instance.
         
     Returns:
-        Wrapped and validated environment ready for training, or None if the dataset is empty
+        A Stable Baselines 3 VecEnv, or None if the dataset is empty.
     """
-    # Create battery instance
-    battery = Battery(
-        config=household_config['battery_configuration'],
-        initial_soc_percent=50.0
-    )
-    
-    # Create base environment
-    base_env = BatteryControlEnv(
-        data_source=data_source,
-        battery=battery,
-        config=env_config
-    )
-    
-    # Check if this environment should be skipped (empty dataset)
-    if base_env.should_skip_validation():
-        logger.warning("Environment has empty dataset (0 data points). Skipping environment creation for validation.")
+    if data_source.is_empty_dataset():
+        logger.warning("Environment has empty dataset (0 data points). Skipping environment creation.")
         return None
     
-    # Wrap with Monitor for SB3 compatibility and basic logging
-    env: Monitor = Monitor(base_env, str(log_dir))
+    def make_env():
+        battery = Battery(config=household_config['battery_configuration'])
+        env = BatteryControlEnv(data_source=data_source, battery=battery, config=env_config)
+        return env
+
+    if should_validate:
+        logger.info("Validating a sample environment instance before vectorization...")
+        sample_env = make_env()
+        try:
+            # Run check_env on the single, raw environment instance
+            check_env(sample_env, warn=True)
+            logger.info("Environment validation passed!")
+        except Exception as e:
+            # Making this an error is safer to catch bugs early.
+            logger.error(f"Environment validation failed: {e}", exc_info=True)
+            # You might want to raise the exception to stop a faulty run immediately.
+            raise e
+        finally:
+            # Ensure the temporary environment is closed.
+            sample_env.close()
     
-    # Validate the environment
-    try:
-        check_env(env, warn=True)
-        logger.info("Environment validation passed!")
-    except Exception as e:
-        logger.warning(f"Environment validation warning: {e}")
-        
+    # Now that the base environment is validated, create the VecEnv.
+    vec_env_class = DummyVecEnv if n_envs == 1 else SubprocVecEnv
+    logger.info(f"Creating {n_envs} environment(s) using {vec_env_class.__name__}...")
+    
+    # make_vec_env will automatically wrap each environment in a Monitor.
+    env = make_vec_env(make_env, n_envs=n_envs, vec_env_cls=vec_env_class, monitor_dir=str(log_dir))
+    
     return env
 
 

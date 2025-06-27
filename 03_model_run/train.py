@@ -26,6 +26,8 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+# We set n_envs to 1 for training to prevent over-subscribing CPU resources.
+N_ENVS_PER_TRIAL = 1 
 
 def main(
     run_folder_name: str = "run_recipe", 
@@ -123,8 +125,8 @@ def main(
         log_dir.mkdir(parents=True, exist_ok=True)
         eval_log_dir = results_dir / "evaluation_logs"
         eval_log_dir.mkdir(parents=True, exist_ok=True)
-        train_env = create_environment(train_data_source, household_config, model_params['environment'], log_dir)
-        validation_env = create_environment(validation_data_source, household_config, model_params['environment'], eval_log_dir)
+        train_env = create_environment(train_data_source, household_config, model_params['environment'], log_dir, n_envs=N_ENVS_PER_TRIAL)
+        validation_env = create_environment(validation_data_source, household_config, model_params['environment'], n_envs=N_ENVS_PER_TRIAL)
         
         # Handle case where validation environment has empty dataset
         if validation_env is None:
