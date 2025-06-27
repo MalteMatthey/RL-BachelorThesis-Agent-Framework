@@ -156,10 +156,22 @@ class Trainer:
         """
         total_timesteps = self.config["training"]["total_timesteps"]
         callbacks = self._setup_callbacks()
-        
         logger.info(f"Starting training for {total_timesteps:,} timesteps...")
-        if self.env.unwrapped.data_source:
-            logger.info(f"Estimated episodes: {total_timesteps / len(self.env.unwrapped.data_source):.1f}")
+        
+        # Use get_attr to safely access attributes from the underlying environments in a VecEnv
+        # It returns a list of the attribute values from each environment. We only need the first one.
+        try:
+            data_sources = self.env.get_attr('data_source')
+            if data_sources and data_sources[0] is not None:
+                # Get the data_source from the first environment in the VecEnv
+                data_source_len = len(data_sources[0])
+                if data_source_len > 0:
+                    logger.info(f"Estimated episodes: {total_timesteps / data_source_len:.1f}")
+        except AttributeError:
+            # Fallback for non-VecEnv environments (backward compatibility)
+            if hasattr(self.env, 'unwrapped') and hasattr(self.env.unwrapped, 'data_source'):
+                if self.env.unwrapped.data_source:
+                    logger.info(f"Estimated episodes: {total_timesteps / len(self.env.unwrapped.data_source):.1f}")
         
         if self.tracker.url:
             logger.info(f"Track progress at: {self.tracker.url}")

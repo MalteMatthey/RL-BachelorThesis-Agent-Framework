@@ -192,7 +192,9 @@ def build_model_params(sweep_config: Dict[str, Any], hparams: Dict[str, Any], ru
                 "actions": hparams['action_strategy']
             },
             "episode_management": sweep_config['environment_params']['episode_management'],
-            "episode_duration_steps": hparams['episode_duration_steps']
+            "episode_duration_steps": {
+                "steps": hparams['episode_duration_steps']
+            }
         }
     }
     

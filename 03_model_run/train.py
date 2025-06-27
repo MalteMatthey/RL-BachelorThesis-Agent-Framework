@@ -126,7 +126,7 @@ def main(
         eval_log_dir = results_dir / "evaluation_logs"
         eval_log_dir.mkdir(parents=True, exist_ok=True)
         train_env = create_environment(train_data_source, household_config, model_params['environment'], log_dir, n_envs=N_ENVS_PER_TRIAL)
-        validation_env = create_environment(validation_data_source, household_config, model_params['environment'], n_envs=N_ENVS_PER_TRIAL)
+        validation_env = create_environment(validation_data_source, household_config, model_params['environment'], eval_log_dir, n_envs=N_ENVS_PER_TRIAL)
         
         # Handle case where validation environment has empty dataset
         if validation_env is None:
