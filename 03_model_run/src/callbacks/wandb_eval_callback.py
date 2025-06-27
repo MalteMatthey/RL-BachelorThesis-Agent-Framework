@@ -30,6 +30,8 @@ class WandbEvalCallback(EvalCallback):
         super().__init__(*args, **kwargs)
         # Track the best normalized score (reward per step) for hyperparameter optimization
         self.best_normalized_score = -np.inf
+        # Initialize an evaluation counter for proper WandB x-axis tracking
+        self.eval_count = 0
     
     def _on_step(self) -> bool:
         """
@@ -41,6 +43,9 @@ class WandbEvalCallback(EvalCallback):
         
         # If it's time to evaluate, add our custom W&B logging
         if self.eval_freq > 0 and self.n_calls % self.eval_freq == 0:
+            # Increment the evaluation event counter
+            self.eval_count += 1
+            
             # Get the evaluation results that were just computed by the parent class
             if len(self.evaluations_results) > 0:
                 # Get the most recent evaluation results
@@ -87,6 +92,9 @@ class WandbEvalCallback(EvalCallback):
                     "eval/normalized_score_best": float(self.best_normalized_score),
                     "eval/mean_reward_per_year": float(mean_reward_per_year),
                     "eval/std_reward_per_year": float(std_reward_per_year),
+                    
+                    # Add evaluation counter for proper WandB x-axis tracking
+                    "eval/eval_count": self.eval_count,
                 }
                 
                 if len(self.evaluations_successes) > 0 and len(self.evaluations_successes[-1]) > 0:
