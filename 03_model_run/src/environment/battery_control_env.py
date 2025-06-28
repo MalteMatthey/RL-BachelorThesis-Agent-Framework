@@ -373,7 +373,9 @@ class BatteryControlEnv(gym.Env):
         if self._is_empty_dataset:
             raise RuntimeError("Cannot step in an environment with empty dataset. This should have been skipped during validation.")
             
-        if self.current_step >= self.episode_length:
+        # Check if episode is already terminated based on steps taken in current episode
+        steps_taken = self.current_step - self.start_step
+        if steps_taken >= self.episode_length:
             raise RuntimeError("Episode is already terminated and should be reset.")
         # 1. Get prices for the current period (t), which are known in advance.
         electricity_price, feed_in_price = self.data_source.get_price_data(self.current_step)
