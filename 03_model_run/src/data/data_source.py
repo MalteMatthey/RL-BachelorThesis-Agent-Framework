@@ -119,14 +119,14 @@ class DataSource:
         if not (0 <= index < self.num_timesteps):
             raise IndexError(f"Index {index} out of range [0, {self.num_timesteps})")
         price, feed_in = self._price_data_np[index]
-        return price, feed_in
+        return float(price), float(feed_in)
 
     def get_ground_truth_pv_load(self, index: int) -> Tuple[float, float]:
         """Get ACTUAL (non-lagged) PV generation and load for reward calculation. (Optimized)"""
         if not (0 <= index < self.num_timesteps):
             raise IndexError(f"Index {index} out of range [0, {self.num_timesteps})")
         pv, load = self._ground_truth_data_np[index]
-        return pv, load
+        return float(pv), float(load)
 
     def __len__(self) -> int:
         """Get the total number of timesteps. (Unchanged)"""
