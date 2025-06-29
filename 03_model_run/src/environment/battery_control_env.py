@@ -398,6 +398,8 @@ class BatteryControlEnv(gym.Env):
 
         # 6. Calculate the reward based on this actual grid interaction and current prices.
         reward = self._calculate_reward(grid_power_kw, electricity_price, feed_in_price)
+        # Ensure reward is a native Python float
+        reward = float(reward)
 
         # 7. Advance the simulation to the next timestep.
         self.current_step += 1
