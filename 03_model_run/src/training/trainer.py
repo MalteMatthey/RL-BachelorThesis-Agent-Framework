@@ -10,9 +10,9 @@ from typing import Dict, Any, List, Optional
 
 from stable_baselines3.common.base_class import BaseAlgorithm
 from stable_baselines3.common.callbacks import CheckpointCallback, EvalCallback, CallbackList, BaseCallback, StopTrainingOnNoModelImprovement
-from src.callbacks.wandb_callback import WandbCallback
-from src.callbacks.wandb_eval_callback import WandbEvalCallback
-from src.training.experiment import ExperimentTracker
+from callbacks.wandb_callback import WandbCallback
+from callbacks.wandb_eval_callback import WandbEvalCallback
+from training.experiment import ExperimentTracker
 
 logger = logging.getLogger(__name__)
 

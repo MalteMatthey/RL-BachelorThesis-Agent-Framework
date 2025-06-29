@@ -12,9 +12,9 @@ from stable_baselines3.common.env_checker import check_env
 from stable_baselines3.common.vec_env import VecEnv, DummyVecEnv, SubprocVecEnv
 from stable_baselines3.common.env_util import make_vec_env
 
-from src.data.data_source import DataSource
-from src.environment.battery import Battery
-from src.environment.battery_control_env import BatteryControlEnv
+from data.data_source import DataSource
+from environment.battery import Battery
+from environment.battery_control_env import BatteryControlEnv
 
 logger = logging.getLogger(__name__)
 

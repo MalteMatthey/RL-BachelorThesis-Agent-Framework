@@ -3,6 +3,7 @@ Enhanced model training script with modular architecture.
 Provides experiment tracking and clean separation of concerns.
 """
 import sys
+import os
 import json
 import logging
 from pathlib import Path
@@ -11,6 +12,9 @@ from stable_baselines3.common.logger import configure
 
 # Add project root to path
 sys.path.append(str(Path(__file__).parent.parent))
+
+# Add src directory to path for module imports
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "src")))
 
 # Custom imports
 from src.config.loaders import load_model_params, load_household_config, validate_config_compatibility

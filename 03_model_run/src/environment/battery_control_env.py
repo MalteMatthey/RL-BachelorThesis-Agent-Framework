@@ -7,8 +7,8 @@ import numpy as np
 from typing import Dict, Any, Tuple, Optional, List
 import logging
 
-from ..data.data_source import DataSource
-from .battery import Battery
+from data.data_source import DataSource
+from environment.battery import Battery
 
 logger = logging.getLogger(__name__)
 
