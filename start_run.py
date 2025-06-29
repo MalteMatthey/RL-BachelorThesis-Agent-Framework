@@ -146,7 +146,7 @@ def run_model_training(run_folder_name: str, use_wandb: bool = True, resume: boo
         
         print("Using Weights & Biases for advanced tracking!")
         result = train_main(
-            run_folder_name=str(run_folder_name),
+            run_folder_name=str(run_folder_path),
             config_file_name="model_params.json",
             use_wandb=True,
             checkpoint_path=checkpoint_path,
