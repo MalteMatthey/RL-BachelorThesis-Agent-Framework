@@ -88,12 +88,12 @@ def normalize_model_params(model_params: dict) -> dict:
     if "eval_steps" in training_params:
         environment_params = model_params.get("environment", {})
         episode_management = environment_params.get("episode_management", {})
-        if "episode_duration_steps" in episode_management:
+        if "duration_steps" in episode_management:
             # Get the original, human-centric number of steps for evaluation
             human_centric_eval_steps = training_params["eval_steps"]
             
             # Get the duration of one episode
-            episode_duration = episode_management["episode_duration_steps"]
+            episode_duration = episode_management["duration_steps"]
             
             # First, normalize the total evaluation duration, just like eval_freq
             normalized_eval_steps = normalize_freq(human_centric_eval_steps)

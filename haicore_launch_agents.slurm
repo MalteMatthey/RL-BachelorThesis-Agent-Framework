@@ -28,6 +28,14 @@ AGENTS_PER_GPU=12
 # --- ENVIRONMENT SETUP ---
 echo "Setting up the environment..."
 
+# IMPORTANT: SETTINGS TO PREVENT THREAD OVER-SUBSCRIPTION
+# These are crucial for running many agents in parallel without performance loss.
+export OMP_NUM_THREADS=1
+export OPENBLAS_NUM_THREADS=1
+export MKL_NUM_THREADS=1
+export VECLIB_MAXIMUM_THREADS=1
+export NUMEXPR_NUM_THREADS=1
+
 # IMPORTANT: The Python environment on compute nodes is separate from the login nodes.
 # You need to set up your environment here.
 # For example, if you are using a virtual environment (venv):
