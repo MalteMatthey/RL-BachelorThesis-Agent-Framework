@@ -12,26 +12,6 @@ ACTOR_CRITIC_ALGS = ['PPO', 'SAC', 'TD3']
 OFF_POLICY_ALGS = ['DQN', 'SAC', 'TD3']
 
 
-def calculate_n_eval_episodes(eval_steps: int, episode_duration_steps: int) -> int:
-    """
-    Calculate the number of evaluation episodes based on the target evaluation steps
-    and the episode duration.
-    
-    Args:
-        eval_steps: Target number of steps to run during evaluation
-        episode_duration_steps: Number of steps per episode
-    
-    Returns:
-        Number of episodes needed to approximately reach eval_steps
-    """
-    # Calculate episodes needed, ensuring at least 1 episode
-    n_episodes = max(1, round(eval_steps / episode_duration_steps))
-    
-    logger.debug(f"Calculated {n_episodes} eval episodes from {eval_steps} eval_steps "
-                f"and {episode_duration_steps} episode_duration_steps")
-    
-    return n_episodes
-
 def validate_hparams(hparams: Dict[str, Any]) -> bool:
     """
     Validates a set of hyperparameters for semantic consistency.
@@ -175,12 +155,10 @@ def build_model_params(sweep_config: Dict[str, Any], hparams: Dict[str, Any], ru
         "training": {
             "_comment": "Parameters for the model's .learn() method",
             "total_timesteps": sweep_config['training_params']['total_timesteps'],
+            "n_envs": sweep_config['training_params'].get('n_envs', 1),
             "save_freq": sweep_config['training_params']['save_freq'],
             "eval_freq": sweep_config['training_params']['eval_freq'],
-            "n_eval_episodes": calculate_n_eval_episodes(
-                sweep_config['training_params']['eval_steps'],
-                hparams['episode_duration_steps']
-            ),
+            "eval_steps": sweep_config['training_params']['eval_steps'],
             "early_stopping_patience": sweep_config['training_params']['early_stopping']['patience'],
             "early_stopping_min_evals": sweep_config['training_params']['early_stopping']['min_evals'],
         },

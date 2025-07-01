@@ -84,7 +84,10 @@ def create_environment(
             sample_env.close()
     
     # Now that the base environment is validated, create the VecEnv.
-    vec_env_class = DummyVecEnv if n_envs == 1 else SubprocVecEnv
+    # vec_env_class = DummyVecEnv if n_envs == 1 else SubprocVecEnv
+    # LEGACY: Use DummyVecEnv for single environment, SubprocVecEnv for multiple
+    # NOW: Always use DummyVecEnv and run one agent per thread
+    vec_env_class = DummyVecEnv
     logger.info(f"Creating {n_envs} environment(s) using {vec_env_class.__name__}...")
     
     # make_vec_env will automatically wrap each environment in a Monitor.

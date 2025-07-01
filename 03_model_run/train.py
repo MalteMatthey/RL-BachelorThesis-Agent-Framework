@@ -30,9 +30,6 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-# We set n_envs to 1 for training to prevent over-subscribing CPU resources.
-N_ENVS_PER_TRIAL = 1 
-
 def main(
     run_folder_name: str = "run_recipe", 
     config_file_name: str = "model_params.json", 
@@ -79,6 +76,10 @@ def main(
         
         # Validate compatibility
         validate_config_compatibility(model_params, household_config)
+        
+        # Get n_envs from config
+        n_envs = model_params.get("training", {}).get("n_envs", 1)
+        logger.info(f"Using {n_envs} parallel environments for this training run.")
         
         # Load data sources
         train_features_file = run_path / "processed_features_train.parquet"
@@ -129,8 +130,8 @@ def main(
         log_dir.mkdir(parents=True, exist_ok=True)
         eval_log_dir = results_dir / "evaluation_logs"
         eval_log_dir.mkdir(parents=True, exist_ok=True)
-        train_env = create_environment(train_data_source, household_config, model_params['environment'], log_dir, n_envs=N_ENVS_PER_TRIAL)
-        validation_env = create_environment(validation_data_source, household_config, model_params['environment'], eval_log_dir, n_envs=N_ENVS_PER_TRIAL)
+        train_env = create_environment(train_data_source, household_config, model_params['environment'], log_dir, n_envs=n_envs)
+        validation_env = create_environment(validation_data_source, household_config, model_params['environment'], eval_log_dir, n_envs=n_envs)
         
         # Handle case where validation environment has empty dataset
         if validation_env is None:

@@ -38,6 +38,90 @@ from train import main as train_main  # type: ignore
 # Constant defining the default run folder name
 DEFAULT_RUN_FOLDER_NAME = "run_001_initial_minimal_dqn_test"
 
+def calculate_n_eval_episodes(eval_steps: int, episode_duration_steps: int) -> int:
+    """
+    Calculate the number of evaluation episodes based on the target evaluation steps
+    and the episode duration.
+    
+    Args:
+        eval_steps: Target number of steps to run during evaluation
+        episode_duration_steps: Number of steps per episode
+    
+    Returns:
+        Number of episodes needed to approximately reach eval_steps
+    """
+    # Calculate episodes needed, ensuring at least 1 episode
+    n_episodes = max(1, round(eval_steps / episode_duration_steps))
+    
+    return n_episodes
+
+def normalize_model_params(model_params: dict) -> dict:
+    """
+    Normalizes step-based hyperparameters in a model_params dictionary
+    based on the number of parallel environments (n_envs).
+    This ensures that training and evaluation cadences are consistent
+    regardless of whether the run is vectorized.
+    Also calculates the final n_eval_episodes.
+
+    The function modifies the dictionary in-place and also returns it.
+    """
+    # Get n_envs, default to 1 if not specified for backward compatibility
+    n_envs = model_params.get("training", {}).get("n_envs", 1)
+
+    if n_envs <= 1:
+        # No normalization needed
+        return model_params
+    
+    print(f"INFO: Vectorized environment detected (n_envs = {n_envs}). Normalizing step-based frequencies.")
+
+    def normalize_freq(value: int) -> int:
+        """Adjusts a frequency by dividing by n_envs, ensuring it's at least 1."""
+        return max(1, value // n_envs)
+
+    # Normalize parameters in the 'training' section
+    training_params = model_params.get("training", {})
+    if "save_freq" in training_params:
+        training_params["save_freq"] = normalize_freq(training_params["save_freq"])
+    if "eval_freq" in training_params:
+        training_params["eval_freq"] = normalize_freq(training_params["eval_freq"])
+        
+    if "eval_steps" in training_params:
+        environment_params = model_params.get("environment", {})
+        episode_management = environment_params.get("episode_management", {})
+        if "episode_duration_steps" in episode_management:
+            # Get the original, human-centric number of steps for evaluation
+            human_centric_eval_steps = training_params["eval_steps"]
+            
+            # Get the duration of one episode
+            episode_duration = episode_management["episode_duration_steps"]
+            
+            # First, normalize the total evaluation duration, just like eval_freq
+            normalized_eval_steps = normalize_freq(human_centric_eval_steps)
+            
+            # Now, calculate the number of episodes based on the *normalized* duration
+            training_params["n_eval_episodes"] = calculate_n_eval_episodes(
+                normalized_eval_steps,
+                episode_duration
+            )
+            # We can remove the temporary key
+            del training_params["eval_steps"]
+    
+    # Normalize algorithm-specific parameters in the 'sb3_params' section
+    sb3_params = model_params.get("sb3_params", {})
+    algo = model_params.get("algorithm", {}).get("name", "").upper()
+
+    if "learning_starts" in sb3_params:
+        sb3_params["learning_starts"] = normalize_freq(sb3_params["learning_starts"])
+        
+    if algo == 'PPO' and "n_steps" in sb3_params:
+        sb3_params["n_steps"] = normalize_freq(sb3_params["n_steps"])
+        
+    if algo == 'DQN' and "target_update_interval" in sb3_params:
+        sb3_params["target_update_interval"] = normalize_freq(sb3_params["target_update_interval"])
+
+    print("INFO: Normalization complete.")
+    return model_params
+
 def load_model_params(run_folder_name: str) -> dict:
     """
     Load the model parameters from model_params.json in the specified run folder
@@ -324,6 +408,9 @@ def run_pipeline(run_folder_name: str, use_wandb: bool = True, resume: bool = Fa
         # Load model parameters (which now includes run configuration)
         print("Loading model parameters and run configuration...")
         model_params = load_model_params(run_folder_name)
+
+        print("Normalizing model parameters for vectorized environments...")
+        model_params = normalize_model_params(model_params)
         
         data_folder_name = model_params.get("data_folder_name")
         if not data_folder_name:

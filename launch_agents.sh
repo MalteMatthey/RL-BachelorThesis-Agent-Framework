@@ -13,8 +13,16 @@ SWEEP_ID="YOUR_USERNAME/YOUR_PROJECT/YOUR_SWEEP_ID"
 # ******************************************************************************
 export WANDB_API_KEY="YOUR_API_KEY_HERE"
 
+# IMPORTANT: SETTINGS TO PREVENT THREAD OVER-SUBSCRIPTION
+# These are crucial for running many agents in parallel without performance loss.
+export OMP_NUM_THREADS=1
+export OPENBLAS_NUM_THREADS=1
+export MKL_NUM_THREADS=1
+export VECLIB_MAXIMUM_THREADS=1
+export NUMEXPR_NUM_THREADS=1
+
 # The list of GPU IDs you want to use.
-GPUS=(0 1 2 3 4 5 6 7)
+GPUS=(0)
 # --- END CONFIGURATION ---
 
 # --- VALIDATION CHECKS ---

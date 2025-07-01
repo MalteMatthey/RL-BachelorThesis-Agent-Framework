@@ -26,6 +26,7 @@ test_sets:
     end: "2023-11-30T23:59:59Z"
 
 training_params:
+  n_envs: 256              # Number of parallel environments for training (the other values are adjusted accordingly, if higher than 1)
   total_timesteps: 5000000 # Number of training steps
   save_freq: 50000         # How often to save the model
   eval_freq: 10000         # How often to run validation
