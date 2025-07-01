@@ -70,7 +70,8 @@ class WandbCallback(BaseCallback):
                 episode_completed = True
                 episode_stats = info['episode_stats']
                 episode_reward = episode_stats.get('total_reward', 0)
-                episode_length = self.step_count - getattr(self, 'last_episode_step', 0)
+                # Use the same episode length calculation as Monitor for consistency
+                episode_length = self.step_count - self.last_episode_step
             
             if episode_completed:
                 episode_num = len(self.episode_rewards)
@@ -94,7 +95,8 @@ class WandbCallback(BaseCallback):
                 self.episode_costs.append(episode_cost)
                 self.episode_lengths.append(episode_length)
                 self.last_episode_step = self.step_count
-                  # Log episode metrics using actual timestep
+                
+                # Log episode metrics using actual timestep
                 # Calculate normalized metrics for year comparison
                 timesteps_per_year = 365 * 24 * 4  # 35,040 timesteps per year (15-min intervals)
                 reward_per_timestep = episode_reward / episode_length if episode_length > 0 else 0

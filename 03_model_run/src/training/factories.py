@@ -210,7 +210,8 @@ def create_wandb_config(model_params: Dict[str, Any], household_config: Dict[str
         "run_name": model_params["run_name"],
         
         # Environment parameters
-        "episode_length": len(data_source),
+        "episode_duration_steps": model_params["environment"]["episode_management"]["duration_steps"],  # Actual episode duration
+        "total_dataset_timesteps": len(data_source),  # Total available data timesteps in dataset
         "battery_capacity_kwh": household_config["battery_configuration"]["battery_capacity_kwh"],
         "battery_max_power_kw": household_config["battery_configuration"]["battery_max_charge_power"],
         "data_timesteps": len(data_source),
