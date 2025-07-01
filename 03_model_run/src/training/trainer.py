@@ -99,7 +99,7 @@ class Trainer:
                 self.eval_callback = WandbEvalCallback(
                     self.validation_env,
                     best_model_save_path=str(best_model_save_path),
-                    log_path=str(self.results_dir / "validation_logs"),
+                    log_path=str(self.results_dir / "evaluation_logs"),
                     eval_freq=training_config.get('eval_freq', 10000),
                     callback_after_eval=stop_training_callback,
                     n_eval_episodes=training_config.get('n_eval_episodes', 1),
@@ -111,7 +111,7 @@ class Trainer:
                 self.eval_callback = EvalCallback(
                     self.validation_env,
                     best_model_save_path=str(best_model_save_path),
-                    log_path=str(self.results_dir / "validation_logs"),
+                    log_path=str(self.results_dir / "evaluation_logs"),
                     eval_freq=training_config.get('eval_freq', 10000),
                     callback_after_eval=stop_training_callback,
                     n_eval_episodes=training_config.get('n_eval_episodes', 1),

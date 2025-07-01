@@ -66,60 +66,71 @@ def normalize_model_params(model_params: dict) -> dict:
     The function modifies the dictionary in-place and also returns it.
     """
     # Get n_envs, default to 1 if not specified for backward compatibility
-    n_envs = model_params.get("training", {}).get("n_envs", 1)
+    training_params = model_params.get("training", {})
+    n_envs = training_params.get("n_envs", 1)
 
-    if n_envs <= 1:
-        # No normalization needed
+    # Get episode duration, which is crucial for several calculations
+    episode_duration_steps = model_params.get("environment", {}).get("episode_management", {}).get("duration_steps")
+
+    if n_envs <= 1 and "eval_steps" not in training_params:
+        # No normalization needed if not vectorized and no eval_steps conversion is needed
         return model_params
     
-    print(f"INFO: Vectorized environment detected (n_envs = {n_envs}). Normalizing step-based frequencies.")
+    print(f"Normalizing step-based frequencies for n_envs={n_envs}.")
 
-    def normalize_freq(value: int) -> int:
+    def normalize_freq(value: int, n_envs: int) -> int:
         """Adjusts a frequency by dividing by n_envs, ensuring it's at least 1."""
-        return max(1, value // n_envs)
+        if n_envs <= 1:
+            return value
+        return max(1, round(value / n_envs))
 
     # Normalize parameters in the 'training' section
-    training_params = model_params.get("training", {})
     if "save_freq" in training_params:
-        training_params["save_freq"] = normalize_freq(training_params["save_freq"])
+        original_save_freq = training_params["save_freq"]
+        training_params["save_freq"] = normalize_freq(original_save_freq, n_envs)
+        print(f"Normalized save_freq from {original_save_freq} to {training_params['save_freq']}")
+
     if "eval_freq" in training_params:
-        training_params["eval_freq"] = normalize_freq(training_params["eval_freq"])
+        original_eval_freq = training_params["eval_freq"]
+        training_params["eval_freq"] = normalize_freq(original_eval_freq, n_envs)
+        print(f"Normalized eval_freq from {original_eval_freq} to {training_params['eval_freq']}")
         
     if "eval_steps" in training_params:
-        environment_params = model_params.get("environment", {})
-        episode_management = environment_params.get("episode_management", {})
-        if "duration_steps" in episode_management:
+        if episode_duration_steps:
             # Get the original, human-centric number of steps for evaluation
             human_centric_eval_steps = training_params["eval_steps"]
             
-            # Get the duration of one episode
-            episode_duration = episode_management["duration_steps"]
-            
-            # First, normalize the total evaluation duration, just like eval_freq
-            normalized_eval_steps = normalize_freq(human_centric_eval_steps)
-            
-            # Now, calculate the number of episodes based on the *normalized* duration
-            training_params["n_eval_episodes"] = calculate_n_eval_episodes(
-                normalized_eval_steps,
-                episode_duration
+            # Calculate the number of episodes needed to meet the target step count
+            n_eval_episodes = calculate_n_eval_episodes(
+                human_centric_eval_steps,
+                episode_duration_steps
             )
+            training_params["n_eval_episodes"] = n_eval_episodes
+                        
             # We can remove the temporary key
             del training_params["eval_steps"]
-    
+        else:
+            print("WARNING: Cannot convert 'eval_steps' to 'n_eval_episodes' because 'episode_management.duration_steps' is missing.")
+
     # Normalize algorithm-specific parameters in the 'sb3_params' section
     sb3_params = model_params.get("sb3_params", {})
     algo = model_params.get("algorithm", {}).get("name", "").upper()
 
     if "learning_starts" in sb3_params:
-        sb3_params["learning_starts"] = normalize_freq(sb3_params["learning_starts"])
+        original_learning_starts = sb3_params["learning_starts"]
+        sb3_params["learning_starts"] = normalize_freq(original_learning_starts, n_envs)
+        print(f"Normalized learning_starts from {original_learning_starts} to {sb3_params['learning_starts']}")
         
     if algo == 'PPO' and "n_steps" in sb3_params:
-        sb3_params["n_steps"] = normalize_freq(sb3_params["n_steps"])
+        original_n_steps = sb3_params["n_steps"]
+        sb3_params["n_steps"] = normalize_freq(original_n_steps, n_envs)
+        print(f"Normalized n_steps from {original_n_steps} to {sb3_params['n_steps']}")
         
     if algo == 'DQN' and "target_update_interval" in sb3_params:
-        sb3_params["target_update_interval"] = normalize_freq(sb3_params["target_update_interval"])
-
-    print("INFO: Normalization complete.")
+        original_target_update_interval = sb3_params["target_update_interval"]
+        sb3_params["target_update_interval"] = normalize_freq(original_target_update_interval, n_envs)
+        print(f"Normalized target_update_interval from {original_target_update_interval} to {sb3_params['target_update_interval']}")
+    
     return model_params
 
 def load_model_params(run_folder_name: str) -> dict:
@@ -198,7 +209,7 @@ def run_model_training(run_folder_name: str, use_wandb: bool = True, resume: boo
     run_folder_path = project_root / "runs" / run_folder_name
     
     # Check if model_params.json exists
-    model_params_path = run_folder_path / "model_params.json"
+    model_params_path = run_folder_path / "model_params_normalized.json"
     if not model_params_path.exists():
         raise FileNotFoundError(f"Model parameters file not found: {model_params_path}")
     
@@ -231,7 +242,7 @@ def run_model_training(run_folder_name: str, use_wandb: bool = True, resume: boo
         print("Using Weights & Biases for advanced tracking!")
         result = train_main(
             run_folder_name=str(run_folder_path),
-            config_file_name="model_params.json",
+            config_file_name="model_params_normalized.json",
             use_wandb=True,
             checkpoint_path=checkpoint_path,
             wandb_group=group,
@@ -240,7 +251,7 @@ def run_model_training(run_folder_name: str, use_wandb: bool = True, resume: boo
         )
     else:
         print("Using local model run without W&B tracking.")
-        result = train_main(str(run_folder_path), "model_params.json", use_wandb=False, checkpoint_path=checkpoint_path)
+        result = train_main(str(run_folder_path), "model_params_normalized.json", use_wandb=False, checkpoint_path=checkpoint_path)
     return result
 
 def start_b2_sync_and_wait(initial_only: bool = False) -> B2SyncHandler:
@@ -412,6 +423,11 @@ def run_pipeline(run_folder_name: str, use_wandb: bool = True, resume: bool = Fa
         print("Normalizing model parameters for vectorized environments...")
         model_params = normalize_model_params(model_params)
         
+        # Save the normalized config
+        debug_config_path = Path(__file__).parent / "runs" / run_folder_name / "model_params_normalized.json"
+        with open(debug_config_path, 'w') as f:
+            json.dump(model_params, f, indent=4)
+
         data_folder_name = model_params.get("data_folder_name")
         if not data_folder_name:
             raise ValueError("data_folder_name not found in model parameters")
