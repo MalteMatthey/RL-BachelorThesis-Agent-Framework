@@ -80,34 +80,34 @@ class HyperbandExecutor(BaseExecutor):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.api = public_api.Api()
-        self.metric_to_monitor =  METRIC_TO_MONITOR
-        # Initialize processes attribute for cleanup management
+        # *** CHANGE: Define the step column from your child runs ***
+        self.step_metric = "train/step" 
+        self.metric_to_monitor = METRIC_TO_MONITOR
         self.processes = {}
 
     def _launch_fold_processes(self) -> Dict[str, subprocess.Popen]:
         """Launches all fold training scripts as non-blocking subprocesses."""
-        self.processes = {}  # Clear processes dictionary
-        self.fold_run_paths = []
-        
-        entity = self.aggregator_run.entity
-        project = self.aggregator_run.project
+        self.processes = {}
+        self.fold_run_names = []
         
         for i, fold_dir in enumerate(self.fold_dirs):
             with open(fold_dir / "model_params.json", 'r') as f:
                 model_params = json.load(f)
             run_name = model_params["run_name"]
-            run_path = f"{entity}/{project}/{run_name}"
-            self.fold_run_paths.append(run_path)
+            self.fold_run_names.append(run_name)
 
             logger.info(f"--- Launching Training for {fold_dir.name} (Run Name: {run_name}) ---")
             process_env = os.environ.copy()
             process_env["WANDB_GROUP"] = self.group_name
             process_env["WANDB_JOB_TYPE"] = f"fold_{i+1}"
-            process_env["WANDB_RUN_NAME"] = run_name # Explicitly set run name
+            process_env["WANDB_RUN_NAME"] = run_name 
+            process_env["WANDB_PROJECT"] = self.aggregator_run.project
+            process_env["WANDB_ENTITY"] = self.aggregator_run.entity
+            process_env.pop("WANDB_RUN_ID", None)
             
-            # Ensure W&B authentication is passed to child processes
-            if hasattr(self.aggregator_run, 'settings') and self.aggregator_run.settings:
-                if hasattr(self.aggregator_run.settings, 'api_key') and self.aggregator_run.settings.api_key:
+            # Pass auth credentials
+            if hasattr(self.aggregator_run, 'settings') and hasattr(self.aggregator_run.settings, 'api_key'):
+                if self.aggregator_run.settings.api_key:
                     process_env["WANDB_API_KEY"] = self.aggregator_run.settings.api_key
             
             # Also try to get from wandb module directly
@@ -118,47 +118,37 @@ class HyperbandExecutor(BaseExecutor):
             except Exception:
                 pass
             
-            # Ensure project and entity are set
-            process_env["WANDB_PROJECT"] = self.aggregator_run.project
-            process_env["WANDB_ENTITY"] = self.aggregator_run.entity
-            process_env.pop("WANDB_RUN_ID", None)
-            
             p = subprocess.Popen(
                 [sys.executable, "start_run.py", "--run-folder", str(fold_dir), "--skip-feature-engineering"],
                 env=process_env,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL
             )
-            self.processes[run_path] = p
+            self.processes[run_name] = p
             logger.info(f"Launched process {p.pid} for {run_name}")
         
-        # Give processes a moment to start
-        time.sleep(2)
-        
+        time.sleep(5) # Give processes a moment to initialize and appear in the API
         return self.processes
 
-    def _check_for_stalled_runs(self, last_logged_step):
+    def _check_for_stalled_runs(self, last_logged_step_time):
         """Check if any run has stalled and log an error if so."""
-        if not hasattr(self, '_last_log_time'):
-            self._last_log_time = time.time()
-
-        if time.time() - self._last_log_time > STALLED_RUN_TIMEOUT:
+        if time.time() - last_logged_step_time > STALLED_RUN_TIMEOUT:
             logger.error(f"No new steps logged for over {STALLED_RUN_TIMEOUT}s. Trial might be stalled.")
-            # Reset timer to avoid spamming logs
-            self._last_log_time = time.time()
+            return True
+        return False
 
     def _cleanup_processes(self):
         """Forcefully terminates all child fold processes."""
         logger.info("Cleaning up child fold processes...")
-        for run_path, p in self.processes.items():
-            if p.poll() is None:  # If the process is still running
-                logger.warning(f"Process for {run_path} (PID: {p.pid}) is still running. Terminating.")
+        for run_name, p in self.processes.items():
+            if p.poll() is None:
+                logger.warning(f"Process for {run_name} (PID: {p.pid}) is still running. Terminating.")
                 try:
-                    p.terminate()  # Send SIGTERM
-                    p.wait(timeout=10) # Wait for it to die gracefully
+                    p.terminate()
+                    p.wait(timeout=10)
                 except subprocess.TimeoutExpired:
                     logger.error(f"Process {p.pid} did not terminate gracefully. Sending SIGKILL.")
-                    p.kill() # The forceful option
+                    p.kill()
                 except Exception as e:
                     logger.error(f"Error during cleanup of process {p.pid}: {e}")
         logger.info("Cleanup complete.")
@@ -172,103 +162,112 @@ class HyperbandExecutor(BaseExecutor):
 
             self._launch_fold_processes()
             monitored_steps = set()
-            last_logged_step = -1
+            last_log_time = time.time()
 
             while True:
                 time.sleep(API_POLLING_INTERVAL)
                 
-                # Check process status and capture any early failures
+                # Check for failed processes
                 running_processes = 0
-                for run_path, p in self.processes.items():
-                    return_code = p.poll()
-                    if return_code is not None and return_code != 0:
-                        if run_path not in getattr(self, '_logged_failures', set()):
-                            stdout, stderr = p.communicate()
-                            logger.error(f"Process for {run_path} failed with return code {return_code}")
-                            logger.error(f"STDERR: {stderr}")
-                            # Track that we've logged this failure
-                            if not hasattr(self, '_logged_failures'):
-                                self._logged_failures = set()
-                            self._logged_failures.add(run_path)
-                    elif return_code is None:
+                for run_name, p in self.processes.items():
+                    if p.poll() is None:
                         running_processes += 1
-                    elif return_code == 0:
-                        # Process completed successfully
-                        if run_path not in getattr(self, '_logged_completions', set()):
-                            logger.info(f"Process for {run_path} completed successfully")
-                            if not hasattr(self, '_logged_completions'):
-                                self._logged_completions = set()
-                            self._logged_completions.add(run_path)
                 
-                all_folds_finished = all(p.poll() is not None for p in self.processes.values())
-                
+                all_folds_finished = (running_processes == 0)
+
                 try:
-                    # Use a filter to fetch only the runs we care about
-                    run_names = [os.path.basename(path) for path in self.fold_run_paths]
-                    fold_runs = self.api.runs(path=f"{self.aggregator_run.entity}/{self.aggregator_run.project}", filters={
-                        "display_name": {"$in": run_names}
-                    })
-                    
-                    # If no runs found with display_name filter, try without filter and match manually
-                    if len(fold_runs) == 0:
-                        all_runs = self.api.runs(path=f"{self.aggregator_run.entity}/{self.aggregator_run.project}")
-                        fold_runs = [run for run in all_runs if run.name in run_names or run.display_name in run_names]
+                    # Fetch runs using a filter for efficiency
+                    fold_runs = self.api.runs(
+                        path=f"{self.aggregator_run.entity}/{self.aggregator_run.project}",
+                        filters={"display_name": {"$in": self.fold_run_names}}
+                    )
                 except Exception as e:
                     logger.error(f"W&B API call failed: {e}. Retrying...")
                     continue
 
-                scores_by_step = {}
+                # *** NEW LOGIC: Use Pandas to forward-fill and align scores ***
+                all_histories = []
                 for run in fold_runs:
-                    # Fetch both the custom step for the metric and the internal wandb step
-                    history = run.history(keys=["_step", self.metric_to_monitor, "train/step"], pandas=True, x_axis="_step")
-                    for _, row in history.iterrows():
-                        # The index of the returned dataframe is the x_axis, which we set to _step.
-                        # This gives us the actual training step.
-                        score = row[self.metric_to_monitor]
-                        if pd.notna(score):
-                            # Use 'train/step' if available, otherwise fall back to the history index (_step)
-                            step = int(row.get("train/step", row.name))
-                            scores_by_step.setdefault(step, []).append(score)
-                
-                new_steps_logged = False
-                # Sort by the actual training step
-                for step, scores in sorted(scores_by_step.items()):
-                    # Check if all folds have reported for this specific training step
-                    if len(scores) == self.num_folds and step not in monitored_steps:
-                        avg_score = np.mean(scores)
-                        std_score = np.std(scores)
-                        
-                        self.aggregator_run.log({
-                            "live_avg_score": avg_score,
-                            "live_std_score": std_score,
-                            "step": step
-                        }, commit=True)
-                        
-                        logger.info(f"Aggregated Step {step}: Avg Score={avg_score:.4f} (from {len(scores)} folds)")
-                        monitored_steps.add(step)
-                        last_logged_step = step
-                        new_steps_logged = True
+                    # Fetch the score and the custom step for that run
+                    history = run.history(keys=[self.metric_to_monitor, self.step_metric], pandas=True)
+                    
+                    # Ensure the run has logged the metrics we need
+                    if not history.empty and self.metric_to_monitor in history.columns and self.step_metric in history.columns:
+                        # Clean up the dataframe
+                        history = history[[self.step_metric, self.metric_to_monitor]].dropna()
+                        history = history.rename(columns={self.metric_to_monitor: f"score_{run.name}"})
+                        history[self.step_metric] = history[self.step_metric].astype(int)
+                        # Set the training step as the index for alignment
+                        history = history.set_index(self.step_metric)
+                        # Remove duplicate steps, keeping the last score reported for a step
+                        history = history[~history.index.duplicated(keep='last')]
+                        all_histories.append(history)
 
+                if len(all_histories) < self.num_folds and not all_folds_finished:
+                    logger.info(f"Waiting for all {self.num_folds} folds to start reporting... Found {len(all_histories)} so far.")
+                    continue
+
+                if not all_histories:
+                    if all_folds_finished:
+                        logger.error("All fold processes finished but no history was found.")
+                        break
+                    else:
+                        continue # Wait for runs to appear
+
+                # Combine all individual fold histories into one DataFrame
+                combined_df = pd.concat(all_histories, axis=1)
+                combined_df = combined_df.sort_index()
+
+                # *** THE KEY STEP ***: Forward-fill missing values
+                # This carries the last known score forward for each fold
+                combined_df.ffill(inplace=True)
+
+                # Drop any rows at the beginning where not all folds have reported their first score yet
+                combined_df.dropna(inplace=True)
+
+                new_steps_logged = False
+                if not combined_df.empty:
+                    # Calculate mean and std across folds for each step
+                    mean_scores = combined_df.mean(axis=1)
+                    std_scores = combined_df.std(axis=1)
+
+                    # Log any new steps that have been aggregated
+                    for step, avg_score in mean_scores.items():
+                        if step not in monitored_steps:
+                            std_score = std_scores.get(step, 0.0)
+                            self.aggregator_run.log({
+                                "live_avg_score": avg_score,
+                                "live_std_score": std_score,
+                                "step": int(step) # Ensure step is an integer
+                            }, commit=True)
+                            
+                            logger.info(f"Aggregated Step {step}: Avg Score={avg_score:.4f} (from {self.num_folds} folds)")
+                            monitored_steps.add(step)
+                            new_steps_logged = True
+                
                 if new_steps_logged:
-                    self._last_log_time = time.time()
-                else:
-                    self._check_for_stalled_runs(last_logged_step)
+                    last_log_time = time.time()
+                elif self._check_for_stalled_runs(last_log_time):
+                    # Optional: break if stalled for too long
+                    # break 
+                    pass
 
                 if all_folds_finished:
-                    logger.info("All fold processes have terminated.")
+                    logger.info("All fold processes have terminated. Finalizing aggregation.")
                     break
-
-            # Log final summary metric for the sweep controller
-            if monitored_steps:
+            
+            # --- Final Summary ---
+            if not monitored_steps:
+                logger.error("No steps were aggregated. Logging failure for the trial.")
+                self.aggregator_run.log({"avg_cv_score": FAILED_RUN_PENALTY})
+            else:
                 final_step = max(monitored_steps)
-                final_scores = scores_by_step.get(final_step, [FAILED_RUN_PENALTY])
-                final_avg = np.mean(final_scores)
-                final_std = np.std(final_scores)
+                # Re-calculate final scores to be sure
+                final_scores = combined_df.loc[final_step]
+                final_avg = final_scores.mean()
+                final_std = final_scores.std()
                 logger.info(f"--- CV Complete --- Final Avg Score @ step {final_step}: {final_avg:.4f}")
                 self.aggregator_run.log({"avg_cv_score": final_avg, "std_cv_score": final_std})
-            else:
-                logger.error("No steps were aggregated. Logging failure.")
-                self.aggregator_run.log({"avg_cv_score": FAILED_RUN_PENALTY})
 
         finally:
             self._cleanup_processes()

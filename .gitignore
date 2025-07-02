@@ -27,3 +27,4 @@ raw_data
 !/runs/sync_continuous_cmd_tool.py
 
 wandb
+03_model_run/src/environment/test_env_speed.py
