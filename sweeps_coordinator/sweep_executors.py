@@ -219,15 +219,21 @@ class HyperbandExecutor(BaseExecutor):
 
                 scores_by_step = {}
                 for run in fold_runs:
-                    history = run.history(keys=["_step", self.metric_to_monitor], pandas=True)
+                    # Fetch both the custom step for the metric and the internal wandb step
+                    history = run.history(keys=["_step", self.metric_to_monitor, "train/step"], pandas=True, x_axis="_step")
                     for _, row in history.iterrows():
-                        step = int(row["_step"])
+                        # The index of the returned dataframe is the x_axis, which we set to _step.
+                        # This gives us the actual training step.
                         score = row[self.metric_to_monitor]
                         if pd.notna(score):
+                            # Use 'train/step' if available, otherwise fall back to the history index (_step)
+                            step = int(row.get("train/step", row.name))
                             scores_by_step.setdefault(step, []).append(score)
                 
                 new_steps_logged = False
+                # Sort by the actual training step
                 for step, scores in sorted(scores_by_step.items()):
+                    # Check if all folds have reported for this specific training step
                     if len(scores) == self.num_folds and step not in monitored_steps:
                         avg_score = np.mean(scores)
                         std_score = np.std(scores)

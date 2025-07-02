@@ -1,7 +1,7 @@
 program: sweeps_coordinator/run_sweep.py
 method: bayes
 metric:
-  name: avg_cv_score
+  name: live_avg_score
   goal: maximize
 early_terminate:
   type: hyperband
