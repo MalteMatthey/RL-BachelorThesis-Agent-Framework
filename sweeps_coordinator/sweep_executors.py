@@ -185,7 +185,7 @@ class HyperbandExecutor(BaseExecutor):
                     logger.error(f"W&B API call failed: {e}. Retrying...")
                     continue
 
-                # *** NEW LOGIC: Use Pandas to forward-fill and align scores ***
+                # Use Pandas to align scores
                 all_histories = []
                 for run in fold_runs:
                     # Fetch the score and the custom step for that run
@@ -218,18 +218,37 @@ class HyperbandExecutor(BaseExecutor):
                 combined_df = pd.concat(all_histories, axis=1)
                 combined_df = combined_df.sort_index()
 
-                # *** THE KEY STEP ***: Forward-fill missing values
-                # This carries the last known score forward for each fold
-                combined_df.ffill(inplace=True)
+                # Implement conservative "high-water mark" aggregation
+                
+                # 1. Find the latest step reported by each fold
+                last_step_per_fold = {f"score_{run.name}": history.index.max() for run, history in zip(fold_runs, all_histories) if not history.empty}
 
-                # Drop any rows at the beginning where not all folds have reported their first score yet
-                combined_df.dropna(inplace=True)
+                # Ensure we have data from all folds before proceeding
+                if len(last_step_per_fold) < self.num_folds:
+                    if all_folds_finished:
+                        logger.error(f"Some folds finished without reporting any metrics. Found data for {len(last_step_per_fold)}/{self.num_folds} folds.")
+                        break
+                    else:
+                        logger.info(f"Waiting for all {self.num_folds} folds to report their first metric... Found {len(last_step_per_fold)}.")
+                        continue
+
+                # 2. Determine the "high-water mark": the highest step completed by the SLOWEST fold
+                high_water_mark = min(last_step_per_fold.values())
+                
+                # 3. Forward-fill to get the last-reported-value for each fold at each step
+                aligned_df = combined_df.ffill()
+
+                # 4. Trim the dataframe to only include steps up to the high-water mark
+                aligned_df = aligned_df[aligned_df.index <= high_water_mark]
+                
+                # 5. Drop any rows at the very beginning before all folds have a value
+                aligned_df.dropna(inplace=True)
 
                 new_steps_logged = False
-                if not combined_df.empty:
+                if not aligned_df.empty:
                     # Calculate mean and std across folds for each step
-                    mean_scores = combined_df.mean(axis=1)
-                    std_scores = combined_df.std(axis=1)
+                    mean_scores = aligned_df.mean(axis=1)
+                    std_scores = aligned_df.std(axis=1)
 
                     # Log any new steps that have been aggregated
                     for step, avg_score in mean_scores.items():
@@ -241,7 +260,7 @@ class HyperbandExecutor(BaseExecutor):
                                 "step": int(step) # Ensure step is an integer
                             }, commit=True)
                             
-                            logger.info(f"Aggregated Step {step}: Avg Score={avg_score:.4f} (from {self.num_folds} folds)")
+                            logger.info(f"Aggregated Step {step}: Avg Score={avg_score:.4f} (from {self.num_folds} folds, HWM: {high_water_mark})")
                             monitored_steps.add(step)
                             new_steps_logged = True
                 
@@ -261,13 +280,17 @@ class HyperbandExecutor(BaseExecutor):
                 logger.error("No steps were aggregated. Logging failure for the trial.")
                 self.aggregator_run.log({"avg_cv_score": FAILED_RUN_PENALTY})
             else:
-                final_step = max(monitored_steps)
-                # Re-calculate final scores to be sure
-                final_scores = combined_df.loc[final_step]
-                final_avg = final_scores.mean()
-                final_std = final_scores.std()
-                logger.info(f"--- CV Complete --- Final Avg Score @ step {final_step}: {final_avg:.4f}")
-                self.aggregator_run.log({"avg_cv_score": final_avg, "std_cv_score": final_std})
+                # After the loop, aligned_df holds the last valid state
+                if not aligned_df.empty:
+                    final_step = aligned_df.index.max()
+                    final_scores = aligned_df.loc[final_step]
+                    final_avg = final_scores.mean()
+                    final_std = final_scores.std()
+                    logger.info(f"--- CV Complete --- Final Avg Score @ step {final_step}: {final_avg:.4f}")
+                    self.aggregator_run.log({"avg_cv_score": final_avg, "std_cv_score": final_std})
+                else:
+                    logger.error("No steps were ever fully aligned. Logging failure.")
+                    self.aggregator_run.log({"avg_cv_score": FAILED_RUN_PENALTY})
 
         finally:
             self._cleanup_processes()
