@@ -504,11 +504,11 @@ class BatteryControlEnv(gym.Env):
         else:
             # Randomize the starting SOC for each new training episode
             # Use the environment's random number generator for reproducibility
-            random_starting_soc_kwh = self.np_random.uniform(
-                low=self.battery.min_soc_kwh, 
-                high=self.battery.max_soc_kwh
+            random_starting_soc_percent = self.np_random.uniform(
+                low=self.battery.min_soc_percent, 
+                high=self.battery.max_soc_percent
             )
-            self.battery.reset(initial_soc_kwh=random_starting_soc_kwh)
+            self.battery.reset(soc_percent=random_starting_soc_percent)
 
         # Reset episode statistics
         self.episode_stats['total_cost'] = 0.0
