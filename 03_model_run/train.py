@@ -130,8 +130,22 @@ def main(
         log_dir.mkdir(parents=True, exist_ok=True)
         eval_log_dir = results_dir / "evaluation_logs"
         eval_log_dir.mkdir(parents=True, exist_ok=True)
+
+        # Create a separate config for the validation environment to enforce sequential evaluation
+        validation_env_params = model_params['environment'].copy()
+        # Ensure episode_management exists, defaulting to an empty dict if not
+        if 'episode_management' not in validation_env_params:
+            validation_env_params['episode_management'] = {}
+        validation_env_params['episode_management']['mode'] = 'sequential'
+        # Add an explicit flag to identify this as the special evaluation environment
+        validation_env_params['is_evaluation_env'] = True
+        
+        logger.info("Creating training environment...")
         train_env = create_environment(train_data_source, household_config, model_params['environment'], log_dir, n_envs=n_envs)
-        validation_env = create_environment(validation_data_source, household_config, model_params['environment'], eval_log_dir, n_envs=n_envs)
+        
+        logger.info("Creating validation environment with sequential mode and n_envs=1...")
+        # IMPORTANT: Eval env should always be n_envs=1 for deterministic evaluation
+        validation_env = create_environment(validation_data_source, household_config, validation_env_params, eval_log_dir, n_envs=1)
         
         # Handle case where validation environment has empty dataset
         if validation_env is None:

@@ -43,6 +43,7 @@ class BatteryControlEnv(gym.Env):
         # Episode management configuration
         self.total_data_steps = len(data_source)
         episode_config = config.get('episode_management', {})
+        self.is_evaluation_env = config.get('is_evaluation_env', False)
         
         # Handle validation datasets with 0 data (skip validation)
         if self.total_data_steps == 0:
@@ -52,27 +53,31 @@ class BatteryControlEnv(gym.Env):
             self._is_empty_dataset = True
         else:
             self._is_empty_dataset = False
-            
-            # Get desired episode length from config, default to 1 year
-            # If 'max', use the entire dataset
-            duration_steps = episode_config.get('duration_steps', 365 * 24 * 4)
-            if isinstance(duration_steps, str) and duration_steps.lower() == 'max':
-                self.episode_length = self.total_data_steps
-            else:
-                self.episode_length = int(duration_steps)
-            
-            # Get episode mode from config
             self.episode_mode = episode_config.get('mode', 'random')
-            
-            # Ensure the episode is not longer than the available data
-            if self.episode_length > self.total_data_steps:
-                logger.warning(
-                    f"Configured episode_length ({self.episode_length}) is greater than the total available data steps ({self.total_data_steps}). "
-                    f"Falling back to use the maximum available data steps."
-                )
+
+            # For a designated evaluation environment, the episode must span the entire dataset for a true backtest.
+            if self.is_evaluation_env:
                 self.episode_length = self.total_data_steps
+                logger.info(f"Evaluation environment detected. Setting episode length to full dataset: {self.episode_length} steps.")
+            else:
+                # Standard training logic
+                # Get desired episode length from config, default to 1 year
+                # If 'max', use the entire dataset
+                duration_steps = episode_config.get('duration_steps', 365 * 24 * 4)
+                if isinstance(duration_steps, str) and duration_steps.lower() == 'max':
+                    self.episode_length = self.total_data_steps
+                else:
+                    self.episode_length = int(duration_steps)
+                
+                # Ensure the episode is not longer than the available data
+                if self.episode_length > self.total_data_steps:
+                    logger.warning(
+                        f"Configured episode_length ({self.episode_length}) is greater than the total available data steps ({self.total_data_steps}). "
+                        f"Falling back to use the maximum available data steps."
+                    )
+                    self.episode_length = self.total_data_steps
         
-        # For sequential evaluation mode
+        # For sequential training mode, to track progress through the dataset
         self._next_sequential_start_step = 0
         
         # Environment state
@@ -474,13 +479,18 @@ class BatteryControlEnv(gym.Env):
             self.start_step = int(self.np_random.integers(0, max_start_step + 1))
         
         elif self.episode_mode == 'sequential':
-            # For evaluation: iterate through the data sequentially
-            self.start_step = self._next_sequential_start_step
-            # Update the next start for the subsequent reset
-            self._next_sequential_start_step += self.episode_length
-            # If we run out of data, loop back to the beginning
-            if self._next_sequential_start_step > self.total_data_steps - self.episode_length:
-                self._next_sequential_start_step = 0
+            # For a full backtest (evaluation), always start at the beginning.
+            # For sequential training, iterate through the data in contiguous blocks.
+            if self.is_evaluation_env:
+                self.start_step = 0
+            else:
+                self.start_step = self._next_sequential_start_step
+                # Update the next start for the subsequent reset
+                self._next_sequential_start_step += self.episode_length
+                # If we run out of data, loop back to the beginning
+                if self._next_sequential_start_step >= self.total_data_steps - self.episode_length:
+                    self._next_sequential_start_step = 0
+
         else:
             # Default to starting at the beginning
             self.start_step = 0
@@ -488,7 +498,17 @@ class BatteryControlEnv(gym.Env):
         self.current_step = self.start_step
 
         # Reset battery
-        self.battery.reset()
+        # For evaluation, we want a consistent starting point. For training, we randomize.
+        if self.is_evaluation_env:
+            self.battery.reset() # Always start evaluation with default SOC
+        else:
+            # Randomize the starting SOC for each new training episode
+            # Use the environment's random number generator for reproducibility
+            random_starting_soc_kwh = self.np_random.uniform(
+                low=self.battery.min_soc_kwh, 
+                high=self.battery.max_soc_kwh
+            )
+            self.battery.reset(initial_soc_kwh=random_starting_soc_kwh)
 
         # Reset episode statistics
         self.episode_stats['total_cost'] = 0.0
@@ -509,7 +529,8 @@ class BatteryControlEnv(gym.Env):
         
         logger.info(
             f"Environment reset. Episode starts at step {self.start_step}, "
-            f"length: {self.episode_length} steps"
+            f"length: {self.episode_length} steps, "
+            f"initial SOC: {self.battery.get_soc_percent():.1f}%"
         )
         
         return initial_obs, info
