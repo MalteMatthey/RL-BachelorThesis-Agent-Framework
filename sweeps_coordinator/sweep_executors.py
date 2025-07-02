@@ -125,7 +125,9 @@ class HyperbandExecutor(BaseExecutor):
             
             p = subprocess.Popen(
                 [sys.executable, "start_run.py", "--run-folder", str(fold_dir), "--skip-feature-engineering"],
-                env=process_env
+                env=process_env,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL
             )
             self.processes[run_path] = p
             logger.info(f"Launched process {p.pid} for {run_name}")
