@@ -29,7 +29,7 @@ def construct_feature_config(
     use_subset_4_observations: bool,
     use_subset_5_comprehensive: bool,
     use_subset_6_time: bool,
-    config_dir: Path = "feature_configs"
+    config_dir: Path = Path("feature_configs")
 ) -> dict:
     """
     Constructs a feature configuration JSON by merging subsets into a base config.

@@ -79,9 +79,10 @@ class Trainer:
         if self.tracker.use_wandb:
             wandb_callback = WandbCallback()
             callbacks.append(wandb_callback)
-
+        
+        # Set default patience to a very large value (no early stopping by default)
         max_no_improvement = training_config.get('early_stopping_patience', 5)
-        min_evals_before_stop = training_config.get('early_stopping_min_evals', 10)
+        min_evals_before_stop = training_config.get('early_stopping_min_evals', 2147483647)
 
         stop_training_callback = StopTrainingOnNoModelImprovement(
             max_no_improvement_evals=max_no_improvement,

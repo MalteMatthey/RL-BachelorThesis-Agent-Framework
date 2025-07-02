@@ -159,8 +159,8 @@ def build_model_params(sweep_config: Dict[str, Any], hparams: Dict[str, Any], ru
             "save_freq": sweep_config['training_params']['save_freq'],
             "eval_freq": sweep_config['training_params']['eval_freq'],
             "eval_steps": sweep_config['training_params']['eval_steps'],
-            "early_stopping_patience": sweep_config['training_params']['early_stopping']['patience'],
-            "early_stopping_min_evals": sweep_config['training_params']['early_stopping']['min_evals'],
+            "early_stopping_patience": sweep_config['training_params'].get('early_stopping', {}).get('patience', 999999),
+            "early_stopping_min_evals": sweep_config['training_params'].get('early_stopping', {}).get('min_evals', 999999),
         },
 
         "environment": {

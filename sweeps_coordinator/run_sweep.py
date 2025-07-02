@@ -6,12 +6,11 @@ import yaml
 from pathlib import Path
 import argparse
 import pandas as pd
-import numpy as np
 import wandb
 from sklearn.model_selection import TimeSeriesSplit
-import subprocess
-import os
 import time
+
+from sweep_executors import SequentialExecutor, HyperbandExecutor
 
 from sweeps_feature_builder import build_features_config
 from sweeps_model_params_builder import validate_hparams, build_model_params
@@ -53,7 +52,7 @@ def run_sweep_trial(sweep_dir: Path):
     with open(sweep_dir / "sweep.yaml", 'r') as f:
         sweep_config = yaml.safe_load(f)
 
-    if validate_hparams(hparams) is False:
+    if not validate_hparams(hparams):
         logger.error("Invalid hyperparameters detected. Exiting trial.")
         aggregator_run.tags = aggregator_run.tags + ("invalid-config",)
         aggregator_run.log({"avg_cv_score": INVALID_CONFIG_PENALTY})
@@ -128,56 +127,34 @@ def run_sweep_trial(sweep_dir: Path):
         
         fold_dirs.append(fold_dir)
 
-    
-    
-    # 7. Launch training for each fold
-    fold_scores = []
-    for fold_dir in fold_dirs:
-        logger.info(f"--- Launching Training for {fold_dir.name} ---")
-        try:
-            # Prepare environment for independent worker run
-            process_env = os.environ.copy()
-            process_env["WANDB_GROUP"] = group_name
-            process_env["WANDB_JOB_TYPE"] = f"fold_{fold_dir.name[-1]}"
-            # Unset any parent run ID to force new run
-            process_env.pop("WANDB_RUN_ID", None)
-            # Launch subprocess
-            process = subprocess.run(
-                [sys.executable, "start_run.py", "--run-folder", str(fold_dir), "--skip-feature-engineering"],
-                env=process_env, capture_output=True, text=True, check=True
-            )
-            # Parse final score
-            score = FAILED_RUN_PENALTY
-            logger.info(f"Subprocess stdout for {fold_dir.name}:")
-            for line in process.stdout.splitlines():
-                logger.info(f"  {line}")
-                if "FINAL_VALIDATION_SCORE_PER_STEP:" in line:
-                    score = float(line.split(":")[1].strip())
-                    logger.info(f"Extracted per-step score for {fold_dir.name}: {score}")
-                    break
-            
-            if score == FAILED_RUN_PENALTY:
-                logger.warning(f"No FINAL_VALIDATION_SCORE_PER_STEP found in output for {fold_dir.name}")
-                
-            fold_scores.append(score)
-            # Log individual fold score without committing
-            aggregator_run.log({f"fold_{fold_dir.name[-1]}_score": score}, commit=False)
-        except subprocess.CalledProcessError as e:
-            logger.error(f"Training failed for {fold_dir.name}:\n{e.stderr}")
-            fold_scores.append(FAILED_RUN_PENALTY)
+    # Select and run the appropriate executor
+    early_terminate_config = sweep_config.get('early_terminate', {})
+    execution_method = early_terminate_config.get('type') # This will be 'hyperband' or None
 
-    # 8. Aggregate and log final results in aggregator run
-    if fold_scores:
-        avg_cv_score = np.mean(fold_scores)
-        std_cv_score = np.std(fold_scores)
-        logger.info(f"--- CV Complete --- Avg Score: {avg_cv_score:.4f}, Std: {std_cv_score:.4f}")
-        aggregator_run.log({"avg_cv_score": avg_cv_score, "std_cv_score": std_cv_score})
-    aggregator_run.finish()
+    if execution_method == 'hyperband':
+        logger.info("Hyperband early termination detected. Using parallel live-aggregation executor.")
+        executor = HyperbandExecutor(aggregator_run, fold_dirs, group_name, sweep_config)
+    else:
+        logger.info("No Hyperband termination detected. Using sequential fold executor.")
+        executor = SequentialExecutor(aggregator_run, fold_dirs, group_name, sweep_config)
+
+    try:
+        executor.execute()
+    except KeyboardInterrupt:
+        logger.warning("Trial execution was interrupted (likely by agent stop command).")
+        # The executor's finally block will handle cleanup.
+    except Exception as e:
+        logger.critical(f"An unhandled exception occurred during execution: {e}", exc_info=True)
+        aggregator_run.log({"avg_cv_score": FAILED_RUN_PENALTY})
+    finally:
+        # Finish the run here, but the executor cleans up its own processes
+        if aggregator_run:
+             aggregator_run.finish()
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--sweep_dir", type=str, required=True)
+    parser.add_argument("--sweep_dir", type=str, required=True, help="Directory containing sweep.yaml")
     args, _ = parser.parse_known_args()
 
     sync_handler = start_b2_sync_and_wait(initial_only=True)
