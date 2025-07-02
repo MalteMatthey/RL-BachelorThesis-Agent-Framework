@@ -49,8 +49,6 @@
     "_save_freq_comment": "How often to save a model checkpoint, in steps",
     "eval_freq": 10000,
     "_eval_freq_comment": "How often to run validation, in steps",
-    "eval_steps": 15000,
-    "_eval_steps_comment": "How many total steps to run for each validation round.",
     "early_stopping_patience": 5,
     "_early_stopping_patience_comment": "How many validation runs to wait before stopping the training if no improvement is observed",
     "early_stopping_min_evals": 10,

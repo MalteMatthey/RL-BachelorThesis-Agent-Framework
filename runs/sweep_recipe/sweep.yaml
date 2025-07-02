@@ -34,7 +34,6 @@ training_params:
   total_timesteps: 5000000 # Number of training steps
   save_freq: 50000         # How often to save the model
   eval_freq: 10000         # How often to run validation
-  eval_steps: 15000        # Approx. number of steps to run in each eval, calculate n_eval_episodes based on this and chosen episode_duration_steps
   early_stopping:          # Can be safely removed, when using Hyperband for early stopping
     patience: 7            # Stop after 7 evals with no improvement
     min_evals: 20          # Start checking for early stopping after 20 evals

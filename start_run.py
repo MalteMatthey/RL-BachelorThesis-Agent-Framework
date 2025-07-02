@@ -38,23 +38,6 @@ from train import main as train_main  # type: ignore
 # Constant defining the default run folder name
 DEFAULT_RUN_FOLDER_NAME = "run_001_initial_minimal_dqn_test"
 
-def calculate_n_eval_episodes(eval_steps: int, episode_duration_steps: int) -> int:
-    """
-    Calculate the number of evaluation episodes based on the target evaluation steps
-    and the episode duration.
-    
-    Args:
-        eval_steps: Target number of steps to run during evaluation
-        episode_duration_steps: Number of steps per episode
-    
-    Returns:
-        Number of episodes needed to approximately reach eval_steps
-    """
-    # Calculate episodes needed, ensuring at least 1 episode
-    n_episodes = max(1, round(eval_steps / episode_duration_steps))
-    
-    return n_episodes
-
 def normalize_model_params(model_params: dict) -> dict:
     """
     Normalizes step-based hyperparameters in a model_params dictionary
@@ -69,11 +52,8 @@ def normalize_model_params(model_params: dict) -> dict:
     training_params = model_params.get("training", {})
     n_envs = training_params.get("n_envs", 1)
 
-    # Get episode duration, which is crucial for several calculations
-    episode_duration_steps = model_params.get("environment", {}).get("episode_management", {}).get("duration_steps")
-
-    if n_envs <= 1 and "eval_steps" not in training_params:
-        # No normalization needed if not vectorized and no eval_steps conversion is needed
+    if n_envs <= 1:
+        # No normalization needed if not vectorized
         return model_params
     
     print(f"Normalizing step-based frequencies for n_envs={n_envs}.")
@@ -95,22 +75,6 @@ def normalize_model_params(model_params: dict) -> dict:
         training_params["eval_freq"] = normalize_freq(original_eval_freq, n_envs)
         print(f"Normalized eval_freq from {original_eval_freq} to {training_params['eval_freq']}")
         
-    if "eval_steps" in training_params:
-        if episode_duration_steps:
-            # Get the original, human-centric number of steps for evaluation
-            human_centric_eval_steps = training_params["eval_steps"]
-            
-            # Calculate the number of episodes needed to meet the target step count
-            n_eval_episodes = calculate_n_eval_episodes(
-                human_centric_eval_steps,
-                episode_duration_steps
-            )
-            training_params["n_eval_episodes"] = n_eval_episodes
-                        
-            # We can remove the temporary key
-            del training_params["eval_steps"]
-        else:
-            print("WARNING: Cannot convert 'eval_steps' to 'n_eval_episodes' because 'episode_management.duration_steps' is missing.")
 
     # Normalize algorithm-specific parameters in the 'sb3_params' section
     sb3_params = model_params.get("sb3_params", {})
