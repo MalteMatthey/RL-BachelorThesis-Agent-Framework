@@ -32,6 +32,21 @@ NUM_FOLDS = 4
 INVALID_CONFIG_PENALTY = -3000.0
 FAILED_RUN_PENALTY = -3000.0
 
+def _flatten_hparams(raw_hparams):
+    """
+    Flattens hyperparameters from the new wandb sweep format.
+    Handles parameters that have 'value' keys (static params) and those that don't (tuned params).
+    """
+    flattened = {}
+    for key, value in raw_hparams.items():
+        if isinstance(value, dict) and 'value' in value:
+            # This is a static parameter with the new format
+            flattened[key] = value['value']
+        else:
+            # This is a regular hyperparameter being tuned
+            flattened[key] = value
+    return flattened
+
 def run_sweep_trial(sweep_dir: Path):
     # Create temporary run for getting group name and sweep ID
     temp_run = wandb.init(settings=wandb.Settings(silent=True))
@@ -47,10 +62,13 @@ def run_sweep_trial(sweep_dir: Path):
         job_type="aggregator",
         name=f"{trial_name}_aggregator"
     )
-    hparams = aggregator_run.config
+    raw_hparams = aggregator_run.config
 
     with open(sweep_dir / "sweep.yaml", 'r') as f:
         sweep_config = yaml.safe_load(f)
+    
+    # Flatten the hyperparameters to handle the new nested format
+    hparams = _flatten_hparams(raw_hparams)
 
     if not validate_hparams(hparams):
         logger.error("Invalid hyperparameters detected. Exiting trial.")
