@@ -5,6 +5,8 @@ metric:
   goal: maximize
 early_terminate:
   type: hyperband
+  s: 3
+  eta: 3
   min_iter: 100000
   max_iter: 5000000
 
