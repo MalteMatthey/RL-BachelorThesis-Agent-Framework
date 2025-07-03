@@ -17,38 +17,39 @@ command:
   - "runs/run_006_extended_sweep"
   - ${args}
 
-# ===================================================================
-# Static Configuration (Fixed for all runs in this sweep)
-# ===================================================================
-data_folder_name: "estonia2023_household_id_2_001"
-policy_name: "MlpPolicy" # Assumed to be MlpPolicy for this type of data
-
-# Test sets are defined here.
-# The training/validation split is handled by the sweep coordinator script, likely using k-fold.
-test_sets:
-  - start: "2023-08-01T00:00:00Z"
-    end: "2023-08-31T23:59:59Z"
-  - start: "2023-11-01T00:00:00Z"
-    end: "2023-11-30T23:59:59Z"
-
-training_params:
-  n_envs: 256              # Number of parallel environments for training (the other values are adjusted accordingly, if higher than 1)
-  total_timesteps: 5000000 # Number of training steps
-  save_freq: 50000         # How often to save the model
-  eval_freq: 10000         # How often to run validation
-  early_stopping:          # Can be safely removed, when using Hyperband for early stopping
-    patience: 7            # Stop after 7 evals with no improvement
-    min_evals: 20          # Start checking for early stopping after 20 evals
-  verbose: 1               # Verbosity level for algorithm output
-
-environment_params:
-  episode_management:
-    mode: "random"         # 'random' or 'sequential' sampling of episode start points
-
-# ===================================================================
-# Hyperparameters to Tune (Optimized by the sweep agent)
-# ===================================================================
 parameters:
+  # ===================================================================
+  # Static Configuration (Fixed for all runs in this sweep)
+  # ===================================================================
+  data_folder_name: "estonia2023_household_id_2_001"
+  policy_name: "MlpPolicy" # Assumed to be MlpPolicy for this type of data
+
+  # Test sets are defined here.
+  # The training/validation split is handled by the sweep coordinator script, likely using k-fold.
+  test_sets:
+    - start: "2023-08-01T00:00:00Z"
+      end: "2023-08-31T23:59:59Z"
+    - start: "2023-11-01T00:00:00Z"
+      end: "2023-11-30T23:59:59Z"
+
+  training_params:
+    n_envs: 256              # Number of parallel environments for training (the other values are adjusted accordingly, if higher than 1)
+    total_timesteps: 5000000 # Number of training steps
+    save_freq: 50000         # How often to save the model
+    eval_freq: 10000         # How often to run validation
+    early_stopping:          # Can be safely removed, when using Hyperband for early stopping
+      patience: 7            # Stop after 7 evals with no improvement
+      min_evals: 20          # Start checking for early stopping after 20 evals
+    verbose: 1               # Verbosity level for algorithm output
+
+  environment_params:
+    episode_management:
+      mode: "random"         # 'random' or 'sequential' sampling of episode start points
+
+  # ===================================================================
+  # Hyperparameters to Tune (Optimized by the sweep agent)
+  # ===================================================================
+
   # 1. Basic architecture decisions (Global)
   # ========================================
   algorithm:

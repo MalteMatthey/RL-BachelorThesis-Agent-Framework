@@ -72,7 +72,7 @@ def run_sweep_trial(sweep_dir: Path):
         json.dump(trial_features_config, f, indent=4)
     
     # model_params.json
-    trial_model_params_config = build_model_params(sweep_config, hparams, aggregator_run.name)
+    trial_model_params_config = build_model_params(hparams, aggregator_run.name)
     trial_model_params_path = trial_dir / "model_params.json"
     with open(trial_model_params_path, 'w') as f:
         json.dump(trial_model_params_config, f, indent=4)
@@ -87,7 +87,7 @@ def run_sweep_trial(sweep_dir: Path):
         
         # Directly and cleanly call the feature engineering main function
         feature_engineering_main(
-            data_folder_name=trial_model_params_config['data_folder_name'], # From base config
+            data_folder_name=hparams.data_folder_name, # Now from hparams (sweep parameters)
             run_folder_name=str(trial_dir.relative_to(Path.cwd() / 'runs')), # Output to the new trial directory
             standardize=hparams.standardize_features,
             split=trial_model_params_config['split']

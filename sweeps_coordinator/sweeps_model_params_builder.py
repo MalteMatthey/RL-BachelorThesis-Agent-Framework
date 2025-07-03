@@ -39,7 +39,7 @@ def validate_hparams(hparams: Dict[str, Any]) -> bool:
     return is_valid
 
 
-def build_model_params(sweep_config: Dict[str, Any], hparams: Dict[str, Any], run_name: str, validation_sets: Optional[list] = None) -> Dict[str, Any]:
+def build_model_params(hparams: Dict[str, Any], run_name: str, validation_sets: Optional[list] = None) -> Dict[str, Any]:
     """
     Builds the nested JSON configuration for the training script from the
     flat sweep config and hyperparameters.
@@ -68,11 +68,11 @@ def build_model_params(sweep_config: Dict[str, Any], hparams: Dict[str, Any], ru
     # --- 2. Build `sb3_params` dictionary based on the selected algorithm ---
     sb3_params = {
         "_comment": f"Parameters passed directly to the SB3 {algo} constructor",
-        "policy": sweep_config['policy_name'],
+        "policy": hparams['policy_name'], # Now from hparams
         # Select the correct learning rate for the chosen algorithm
         "learning_rate": hparams[f"{algo_prefix}_learning_rate"],
         "gamma": hparams['gamma'],
-        "verbose": sweep_config['training_params']['verbose'],
+        "verbose": hparams['training_params']['verbose'], # Now from hparams
     }
 
     # Add shared off-policy parameters
@@ -127,7 +127,7 @@ def build_model_params(sweep_config: Dict[str, Any], hparams: Dict[str, Any], ru
     model_params = {
         "run_name": run_name,
         "_comment": f"Generated configuration for {algo} training run.",
-        "data_folder_name": sweep_config['data_folder_name'],
+        "data_folder_name": hparams['data_folder_name'], # Now from hparams
         
         # Matched the structure of your target JSON
         "standardize_features": hparams.get('standardize_features', True),
@@ -135,7 +135,7 @@ def build_model_params(sweep_config: Dict[str, Any], hparams: Dict[str, Any], ru
         "split": {
             "_comment": "Data splitting. Validation sets are managed by the k-fold sweep coordinator.",
             "validation_sets": validation_sets if validation_sets is not None else [],
-            "test_sets": sweep_config.get('test_sets', [])
+            "test_sets": hparams.get('test_sets', []) # Now from hparams
         },
 
         "algorithm": {
@@ -154,12 +154,12 @@ def build_model_params(sweep_config: Dict[str, Any], hparams: Dict[str, Any], ru
         
         "training": {
             "_comment": "Parameters for the model's .learn() method",
-            "total_timesteps": sweep_config['training_params']['total_timesteps'],
-            "n_envs": sweep_config['training_params'].get('n_envs', 1),
-            "save_freq": sweep_config['training_params']['save_freq'],
-            "eval_freq": sweep_config['training_params']['eval_freq'],
-            "early_stopping_patience": sweep_config['training_params'].get('early_stopping', {}).get('patience', 999999),
-            "early_stopping_min_evals": sweep_config['training_params'].get('early_stopping', {}).get('min_evals', 999999),
+            "total_timesteps": hparams['training_params']['total_timesteps'], # Now from hparams
+            "n_envs": hparams['training_params'].get('n_envs', 1), # Now from hparams
+            "save_freq": hparams['training_params']['save_freq'], # Now from hparams
+            "eval_freq": hparams['training_params']['eval_freq'], # Now from hparams
+            "early_stopping_patience": hparams['training_params'].get('early_stopping', {}).get('patience', 999999), # Now from hparams
+            "early_stopping_min_evals": hparams['training_params'].get('early_stopping', {}).get('min_evals', 999999), # Now from hparams
         },
 
         "environment": {
@@ -169,7 +169,7 @@ def build_model_params(sweep_config: Dict[str, Any], hparams: Dict[str, Any], ru
                 "actions": hparams['action_strategy']
             },
             "episode_management": {
-                "mode": sweep_config['environment_params']['episode_management']['mode'],
+                "mode": hparams['environment_params']['episode_management']['mode'], # Now from hparams
                 "duration_steps": hparams['episode_duration_steps']
             }
         }
