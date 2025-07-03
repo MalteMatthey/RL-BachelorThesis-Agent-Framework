@@ -207,11 +207,10 @@ class WandbCallback(BaseCallback):
                 
                 logger.info(f"Episode {episode_num}: Reward={episode_reward:.2f}, Cost={episode_cost:.2f} EUR")
         
-        # Log step-level metrics every 2500 actual steps (accounting for n_envs)
+        # Log step-level metrics every 2500 timesteps
         n_envs = len(infos) if infos else 1
-        actual_step_count = actual_timestep // n_envs  # Convert timesteps to actual steps
         
-        if actual_step_count % self.LOG_STEP_INTERVAL == 0 and actual_step_count > 0:
+        if actual_timestep % self.LOG_STEP_INTERVAL == 0 and actual_timestep > 0:
             # Get current info if available
             if infos and len(infos) > 0:
                 info = infos[0]
@@ -219,15 +218,15 @@ class WandbCallback(BaseCallback):
                 # Log step metrics
                 wandb.log({
                     "step/global_step": actual_timestep,
-                    "step/actual_step_count": actual_step_count,
+                    "step/timesteps_per_env": actual_timestep // n_envs,
                     "step/battery_soc": info.get('battery_soc_percent', 0),
                     "step/grid_power_kw": info.get('grid_power_kw', 0),
                     "step/cost_eur": info.get('cost_eur', 0),
                     "step/action": info.get('action_name', 'unknown'),
                 }, step=actual_timestep)
         
-        # Log action frequency statistics every LOG_STEP_INTERVAL actual steps (accounting for n_envs)
-        if actual_step_count % self.LOG_STEP_INTERVAL == 0 and actual_step_count > 0 and actual_timestep > self.last_action_log_step:
+        # Log action frequency statistics every LOG_STEP_INTERVAL timesteps
+        if actual_timestep % self.LOG_STEP_INTERVAL == 0 and actual_timestep > 0 and actual_timestep > self.last_action_log_step:
             self.last_action_log_step = actual_timestep
             total_actions = sum(self.action_counts.values())
             
@@ -256,6 +255,6 @@ class WandbCallback(BaseCallback):
                         "actions/least_used_percentage": (sorted_actions[-1][1] / total_actions) * 100,
                     }, step=actual_timestep)
                 
-                logger.info(f"Action frequencies at step {actual_timestep} (actual step {actual_step_count}, {n_envs} envs, {total_actions} total actions): {dict(sorted_actions[:3])}")
+                logger.info(f"Action frequencies at step {actual_timestep} (timesteps per env: {actual_timestep // n_envs}, {n_envs} envs, {total_actions} total actions): {dict(sorted_actions[:3])}")
         
         return True
