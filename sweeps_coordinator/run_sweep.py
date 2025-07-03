@@ -105,9 +105,9 @@ def run_sweep_trial(sweep_dir: Path):
         
         # Directly and cleanly call the feature engineering main function
         feature_engineering_main(
-            data_folder_name=hparams.data_folder_name, # Now from hparams (sweep parameters)
+            data_folder_name=hparams['data_folder_name'], # Now from hparams (sweep parameters)
             run_folder_name=str(trial_dir.relative_to(Path.cwd() / 'runs')), # Output to the new trial directory
-            standardize=hparams.standardize_features,
+            standardize=hparams['standardize_features'],
             split=trial_model_params_config['split']
         )
         logger.info(f"Feature Engineering complete for trial. Results are in {trial_dir}")
