@@ -207,10 +207,19 @@ class WandbCallback(BaseCallback):
                 
                 logger.info(f"Episode {episode_num}: Reward={episode_reward:.2f}, Cost={episode_cost:.2f} EUR")
         
-        # Log step-level metrics every 2500 timesteps
+        # Log step-level metrics every 2500 training steps (2500/n_envs steps per environment)
         n_envs = len(infos) if infos else 1
         
-        if actual_timestep % self.LOG_STEP_INTERVAL == 0 and actual_timestep > 0:
+        # Calculate the closest multiple of n_envs to LOG_STEP_INTERVAL
+        # With 512 envs and LOG_STEP_INTERVAL=2500, we need to find a multiple of 512 close to 2500
+        # 2500 / 512 = 4.88, so we round to 5 steps per env = 5 * 512 = 2560 total timesteps
+        steps_per_env = max(1, round(self.LOG_STEP_INTERVAL / n_envs))
+        actual_log_interval = steps_per_env * n_envs
+        
+        # Log when we reach the calculated interval
+        should_log = actual_timestep % actual_log_interval == 0 and actual_timestep > 0
+        
+        if should_log:
             # Get current info if available
             if infos and len(infos) > 0:
                 info = infos[0]
@@ -225,8 +234,8 @@ class WandbCallback(BaseCallback):
                     "step/action": info.get('action_name', 'unknown'),
                 }, step=actual_timestep)
         
-        # Log action frequency statistics every LOG_STEP_INTERVAL timesteps
-        if actual_timestep % self.LOG_STEP_INTERVAL == 0 and actual_timestep > 0 and actual_timestep > self.last_action_log_step:
+        # Log action frequency statistics using the same interval as step logging
+        if should_log and actual_timestep > self.last_action_log_step:
             self.last_action_log_step = actual_timestep
             total_actions = sum(self.action_counts.values())
             
