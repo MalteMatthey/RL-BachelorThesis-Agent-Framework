@@ -26,10 +26,36 @@ class WandbCallback(BaseCallback):
         self.step_count = 0
         self.last_episode_step = 0
         self._training_env_ref = None  # Will be set when callback is initialized
+        
+        # Action frequency tracking
+        self.action_counts = {}  # Track action frequencies
+        self.episode_action_counts = {}  # Track actions per episode
+        self.last_action_log_step = 0  # Track when we last logged action frequencies
     
     def _on_training_start(self) -> None:
         """Called when training starts - store reference to training environment."""
         self._training_env_ref = self.model.env
+    
+    def _bin_continuous_action(self, action_value):
+        """
+        Bin continuous action values into discrete categories for frequency tracking.
+        Assumes action values are normalized between -1 and 1 (common for RL).
+        Adjust bins based on your action space range.
+        """
+        if action_value < -0.8:
+            return "continuous_large_negative"
+        elif action_value < -0.4:
+            return "continuous_medium_negative"
+        elif action_value < -0.1:
+            return "continuous_small_negative"
+        elif action_value < 0.1:
+            return "continuous_near_zero"
+        elif action_value < 0.4:
+            return "continuous_small_positive"
+        elif action_value < 0.8:
+            return "continuous_medium_positive"
+        else:
+            return "continuous_large_positive"
         
     def _on_step(self) -> bool:
         """Called at each step of the training."""
@@ -38,8 +64,46 @@ class WandbCallback(BaseCallback):
         # Use the model's actual timestep count for W&B logging (handles resume correctly)
         actual_timestep = self.model.num_timesteps
         
-        # Check for episode completion (works for all algorithms)
+        # Track action frequency at every step - handle all parallel environments
         infos = self.locals.get('infos', [])
+        actions = self.locals.get('actions', None)
+        
+        # Process actions from all parallel environments
+        if infos and len(infos) > 0:
+            for env_idx, info in enumerate(infos):
+                action_name = info.get('action_name', None)
+                
+                # Handle continuous actions if action_name is not provided
+                if action_name is None and actions is not None:
+                    # Get action for this specific environment
+                    if hasattr(actions, '__len__') and len(actions) > env_idx:
+                        action_value = actions[env_idx]
+                        
+                        # For continuous actions, create bins to categorize them
+                        if isinstance(action_value, (int, float)):
+                            # Single continuous value - bin it
+                            action_name = self._bin_continuous_action(action_value)
+                        elif hasattr(action_value, '__len__'):
+                            # Multi-dimensional continuous action - use first dimension
+                            if len(action_value) >= 1:
+                                action_name = self._bin_continuous_action(float(action_value[0]))
+                            else:
+                                action_name = 'continuous_empty'
+                        else:
+                            action_name = 'continuous_unknown'
+                    else:
+                        action_name = 'unknown'
+                
+                if action_name is None:
+                    action_name = 'unknown'
+                
+                # Update global action counts
+                self.action_counts[action_name] = self.action_counts.get(action_name, 0) + 1
+                
+                # Update episode action counts
+                self.episode_action_counts[action_name] = self.episode_action_counts.get(action_name, 0) + 1
+        
+        # Check for episode completion (works for all algorithms)
         if infos and len(infos) > 0:
             info = infos[0]
             # Only log episodes from the training environment, not evaluation episodes
@@ -101,7 +165,14 @@ class WandbCallback(BaseCallback):
                 timesteps_per_year = 365 * 24 * 4  # 35,040 timesteps per year (15-min intervals)
                 reward_per_timestep = episode_reward / episode_length if episode_length > 0 else 0
                 
-                wandb.log({
+                # Calculate action distribution for this episode
+                total_episode_actions = sum(self.episode_action_counts.values())
+                episode_action_percentages = {}
+                for action, count in self.episode_action_counts.items():
+                    episode_action_percentages[f"episode/action_pct_{action}"] = (count / total_episode_actions * 100) if total_episode_actions > 0 else 0
+                
+                # Prepare episode metrics
+                episode_metrics = {
                     "episode/reward": episode_reward,
                     "episode/cost_eur": episode_cost,
                     "episode/length": episode_length,
@@ -122,11 +193,19 @@ class WandbCallback(BaseCallback):
                     "performance/cost_per_kwh": episode_cost / max(episode_stats.get('grid_import_kwh', 0) or 0.1, 0.1),
                     "performance/annual_cost_eur": episode_cost,
                     "performance/daily_cost_estimate": episode_cost / 365,
-                }, step=actual_timestep)
+                }
+                
+                # Add episode action percentages to metrics
+                episode_metrics.update(episode_action_percentages)
+                
+                wandb.log(episode_metrics, step=actual_timestep)
+                
+                # Reset episode action counts for next episode
+                self.episode_action_counts = {}
                 
                 logger.info(f"Episode {episode_num}: Reward={episode_reward:.2f}, Cost={episode_cost:.2f} EUR")
         
-        # Log step-level metrics every 1000 steps using actual timestep
+        # Log step-level metrics every 1000 steps (multiplied by n_envs) using actual timestep
         if actual_timestep % 1000 == 0:
             # Get current info if available
             if infos and len(infos) > 0:
@@ -140,5 +219,38 @@ class WandbCallback(BaseCallback):
                     "step/cost_eur": info.get('cost_eur', 0),
                     "step/action": info.get('action_name', 'unknown'),
                 }, step=actual_timestep)
+        
+        # Log action frequency statistics every 1000 (multiplied by n_envs) steps
+        if actual_timestep % 1000 == 0 and actual_timestep > self.last_action_log_step:
+            self.last_action_log_step = actual_timestep
+            total_actions = sum(self.action_counts.values())
+            n_envs = len(infos) if infos else 1
+            
+            if total_actions > 0:
+                # Calculate global action percentages
+                action_frequency_metrics = {}
+                for action, count in self.action_counts.items():
+                    percentage = (count / total_actions) * 100
+                    action_frequency_metrics[f"actions/global_pct_{action}"] = percentage
+                    action_frequency_metrics[f"actions/global_count_{action}"] = count
+                
+                # Add total action count and environment info
+                action_frequency_metrics["actions/total_actions"] = total_actions
+                action_frequency_metrics["actions/n_envs"] = n_envs
+                action_frequency_metrics["actions/actions_per_env"] = total_actions / max(actual_timestep * n_envs, 1)
+                
+                wandb.log(action_frequency_metrics, step=actual_timestep)
+                
+                # Log most and least used actions
+                sorted_actions = sorted(self.action_counts.items(), key=lambda x: x[1], reverse=True)
+                if sorted_actions:
+                    wandb.log({
+                        "actions/most_used_action": sorted_actions[0][0],
+                        "actions/most_used_percentage": (sorted_actions[0][1] / total_actions) * 100,
+                        "actions/least_used_action": sorted_actions[-1][0],
+                        "actions/least_used_percentage": (sorted_actions[-1][1] / total_actions) * 100,
+                    }, step=actual_timestep)
+                
+                logger.info(f"Action frequencies at step {actual_timestep} ({n_envs} envs, {total_actions} total actions): {dict(sorted_actions[:3])}")
         
         return True
