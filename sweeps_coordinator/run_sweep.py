@@ -74,7 +74,7 @@ def run_sweep_trial(sweep_dir: Path):
         # Handle case where tags might be None
         current_tags = aggregator_run.tags if aggregator_run.tags else []
         aggregator_run.tags = tuple(current_tags) + ("invalid-config",)
-        aggregator_run.log({"avg_cv_score": INVALID_CONFIG_PENALTY})
+        aggregator_run.log({"best_avg_score": INVALID_CONFIG_PENALTY})
         aggregator_run.finish(exit_code=1)
         return
 
@@ -114,7 +114,7 @@ def run_sweep_trial(sweep_dir: Path):
         logger.info(f"Feature Engineering complete for trial. Results are in {trial_dir}")
     except Exception as e:
         logger.error(f"Feature engineering failed for trial {aggregator_run.name}: {e}", exc_info=True)
-        aggregator_run.log({"avg_cv_score": FAILED_RUN_PENALTY})
+        aggregator_run.log({"best_avg_score": FAILED_RUN_PENALTY})
         aggregator_run.finish(exit_code=1)
         return
 
@@ -167,7 +167,7 @@ def run_sweep_trial(sweep_dir: Path):
         # The executor's finally block will handle cleanup.
     except Exception as e:
         logger.critical(f"An unhandled exception occurred during execution: {e}", exc_info=True)
-        aggregator_run.log({"avg_cv_score": FAILED_RUN_PENALTY})
+        aggregator_run.log({"best_avg_score": FAILED_RUN_PENALTY})
     finally:
         # Finish the run here, but the executor cleans up its own processes
         if aggregator_run:

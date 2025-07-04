@@ -67,10 +67,10 @@ class SequentialExecutor(BaseExecutor):
                 fold_scores.append(FAILED_RUN_PENALTY)
 
         if fold_scores:
-            avg_cv_score = np.mean(fold_scores)
+            best_avg_score = np.mean(fold_scores)
             std_cv_score = np.std(fold_scores)
-            logger.info(f"--- CV Complete --- Avg Score: {avg_cv_score:.4f}, Std: {std_cv_score:.4f}")
-            self.aggregator_run.log({"avg_cv_score": avg_cv_score, "std_cv_score": std_cv_score})
+            logger.info(f"--- CV Complete --- Avg Score: {best_avg_score:.4f}, Std: {std_cv_score:.4f}")
+            self.aggregator_run.log({"best_avg_score": best_avg_score, "std_cv_score": std_cv_score})
 
 class HyperbandExecutor(BaseExecutor):
     """
@@ -161,10 +161,12 @@ class HyperbandExecutor(BaseExecutor):
             # Use a custom step metric for aggregation to ensure correct x-axis in W&B
             self.aggregator_run.define_metric("live_avg_score", step_metric=self.step_metric)
             self.aggregator_run.define_metric("live_std_score", step_metric=self.step_metric)
+            self.aggregator_run.define_metric("best_avg_score", step_metric=self.step_metric)
 
             self._launch_fold_processes()
             monitored_steps = set()
             last_log_time = time.time()
+            best_avg_score = -float('inf')
 
             try:
                 while True:
@@ -260,11 +262,14 @@ class HyperbandExecutor(BaseExecutor):
                         # Log any new steps that have been aggregated
                         for step, avg_score in mean_scores.items():
                             if step not in monitored_steps:
+                                if avg_score > best_avg_score:
+                                    best_avg_score = avg_score
                                 std_score = std_scores.get(step, 0.0)
                                 # Log aggregated metrics against the custom training step
                                 self.aggregator_run.log({
                                     "live_avg_score": avg_score,
                                     "live_std_score": std_score,
+                                    "best_avg_score": best_avg_score,
                                     self.step_metric: int(step) # Use the custom step metric here
                                 }, commit=True)
                                 
@@ -286,18 +291,14 @@ class HyperbandExecutor(BaseExecutor):
             # --- Final Summary ---
             if not monitored_steps:
                 logger.error("No steps were aggregated. Logging failure for the trial.")
-                self.aggregator_run.log({"avg_cv_score": FAILED_RUN_PENALTY})
+                self.aggregator_run.log({"best_avg_score": FAILED_RUN_PENALTY})
             else:
                 # After the loop, aligned_df holds the last valid state
                 if not aligned_df.empty:
-                    final_step = aligned_df.index.max()
-                    final_scores = aligned_df.loc[final_step]
-                    final_avg = final_scores.mean()
-                    final_std = final_scores.std()
-                    logger.info(f"--- CV Complete --- Final Avg Score @ step {final_step}: {final_avg:.4f}")
-                    self.aggregator_run.log({"avg_cv_score": final_avg, "std_cv_score": final_std})
+                    logger.info("--- CV Complete ---")
+                    # The best_avg_score is already logged live, no need to log a final one.
                 else:
                     logger.error("No steps were ever fully aligned. Logging failure.")
-                    self.aggregator_run.log({"avg_cv_score": FAILED_RUN_PENALTY})
+                    self.aggregator_run.log({"best_avg_score": FAILED_RUN_PENALTY})
         finally:
             self._cleanup_processes()
