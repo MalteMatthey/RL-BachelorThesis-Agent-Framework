@@ -5,10 +5,19 @@ metric:
   goal: maximize
 early_terminate:
   type: hyperband
-  s: 3
-  eta: 3
-  min_iter: 100000
-  max_iter: 5000000
+  s: 3          # Controls the number of brackets.
+  eta: 3        # Controls the reduction factor.
+  # min_iter and max_iter count the count of logged training steps, not their value. Multiply by eval_freq to get real steps.
+  # Only use max_iter OR min_iter, never both.
+  # min_iter: 10  # Minimum number of iterations before considering early stopping.
+
+  # brackets will be calculated like this: 
+  # Bracket 1: floor(max_iter / (eta ** s))
+  # Bracket 2: floor(max_iter / (eta ** s-1))
+  # ...
+  # Bracket n: floor(max_iter / (eta ** 1))
+  max_iter: 250 # Maximum number of iterations steps for the sweep.
+  strict: true
 
 command:
   - python
