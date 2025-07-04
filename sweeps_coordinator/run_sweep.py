@@ -9,6 +9,8 @@ import pandas as pd
 import wandb
 from sklearn.model_selection import TimeSeriesSplit
 import time
+import hashlib
+import uuid
 
 from sweep_executors import SequentialExecutor, HyperbandExecutor
 
@@ -48,20 +50,17 @@ def _flatten_hparams(raw_hparams):
     return flattened
 
 def run_sweep_trial(sweep_dir: Path):
-    # Create temporary run for getting group name and sweep ID
-    temp_run = wandb.init(settings=wandb.Settings(silent=True))
-    trial_name = temp_run.name
-    sweep_id = temp_run.sweep_id
-    temp_run.finish()
-
-    # Define a unique group name for all fold runs
-    group_name = f"sweep_{sweep_id}_{trial_name}"
-
-    aggregator_run = wandb.init(
-        group=group_name,
-        job_type="aggregator",
-        name=f"{trial_name}_aggregator"
-    )
+    # Create a unique group name using hash to ensure uniqueness
+    group_seed = f"trial_{uuid.uuid4().hex[:8]}"
+    group_hash = hashlib.md5(group_seed.encode()).hexdigest()[:12]
+    group_name = f"trial_{group_hash}"
+    
+    # Initialize the main sweep run with the group - this is the run that Wandb hyperband will track
+    # This run will serve as both the sweep trial run AND the aggregator run
+    aggregator_run = wandb.init(group=group_name)
+    
+    trial_name = aggregator_run.name
+    
     raw_hparams = aggregator_run.config
 
     with open(sweep_dir / "sweep.yaml", 'r') as f:
@@ -72,7 +71,9 @@ def run_sweep_trial(sweep_dir: Path):
 
     if not validate_hparams(hparams):
         logger.error("Invalid hyperparameters detected. Exiting trial.")
-        aggregator_run.tags = aggregator_run.tags + ("invalid-config",)
+        # Handle case where tags might be None
+        current_tags = aggregator_run.tags if aggregator_run.tags else []
+        aggregator_run.tags = tuple(current_tags) + ("invalid-config",)
         aggregator_run.log({"avg_cv_score": INVALID_CONFIG_PENALTY})
         aggregator_run.finish(exit_code=1)
         return
@@ -161,13 +162,17 @@ def run_sweep_trial(sweep_dir: Path):
     except KeyboardInterrupt:
         logger.warning("Trial execution was interrupted (likely by agent stop command).")
         # The executor's finally block will handle cleanup.
+    except SystemExit:
+        logger.warning("Trial execution was terminated (likely by Wandb hyperband).")
+        # The executor's finally block will handle cleanup.
     except Exception as e:
         logger.critical(f"An unhandled exception occurred during execution: {e}", exc_info=True)
         aggregator_run.log({"avg_cv_score": FAILED_RUN_PENALTY})
     finally:
         # Finish the run here, but the executor cleans up its own processes
         if aggregator_run:
-             aggregator_run.finish()
+             # Using wandb.finish() is more idiomatic and ensures proper cleanup
+             wandb.finish()
 
 
 if __name__ == "__main__":

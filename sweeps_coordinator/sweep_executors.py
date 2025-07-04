@@ -79,7 +79,7 @@ class HyperbandExecutor(BaseExecutor):
     """
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.api = public_api.Api()
+        self.api = public_api.Api(timeout=60)
         self.step_metric = "training_step"  # Use a custom name for the step metric
         self.metric_to_monitor = METRIC_TO_MONITOR
         self.processes = {}
@@ -156,6 +156,8 @@ class HyperbandExecutor(BaseExecutor):
     def execute(self):
         try:
             logger.info("--- Starting Hyperband Parallel Fold Execution ---")
+            # Define the custom step metric itself to encourage the UI to use it as the default x-axis
+            self.aggregator_run.define_metric(self.step_metric, hidden=True)
             # Use a custom step metric for aggregation to ensure correct x-axis in W&B
             self.aggregator_run.define_metric("live_avg_score", step_metric=self.step_metric)
             self.aggregator_run.define_metric("live_std_score", step_metric=self.step_metric)
@@ -164,119 +166,122 @@ class HyperbandExecutor(BaseExecutor):
             monitored_steps = set()
             last_log_time = time.time()
 
-            while True:
-                time.sleep(API_POLLING_INTERVAL)
-                
-                # Check for failed processes
-                running_processes = 0
-                for run_name, p in self.processes.items():
-                    if p.poll() is None:
-                        running_processes += 1
-                
-                all_folds_finished = (running_processes == 0)
+            try:
+                while True:
+                    time.sleep(API_POLLING_INTERVAL)
+                    
+                    # Check for failed processes
+                    running_processes = 0
+                    for run_name, p in self.processes.items():
+                        if p.poll() is None:
+                            running_processes += 1
+                    
+                    all_folds_finished = (running_processes == 0)
 
-                try:
-                    # Fetch runs using a filter for efficiency
-                    fold_runs = self.api.runs(
-                        path=f"{self.aggregator_run.entity}/{self.aggregator_run.project}",
-                        filters={"display_name": {"$in": self.fold_run_names}}
-                    )
-                    # Ensure we have found the runs for all folds before proceeding
-                    if len(fold_runs) < self.num_folds and not all_folds_finished:
+                    try:
+                        # Fetch runs using a filter for efficiency
+                        fold_runs = self.api.runs(
+                            path=f"{self.aggregator_run.entity}/{self.aggregator_run.project}",
+                            filters={"display_name": {"$in": self.fold_run_names}}
+                        )
+                        # Ensure we have found the runs for all folds before proceeding
+                        if len(fold_runs) < self.num_folds and not all_folds_finished:
+                            continue
+
+                    except Exception as e:
+                        logger.error(f"W&B API call failed: {e}. Retrying...")
                         continue
 
-                except Exception as e:
-                    logger.error(f"W&B API call failed: {e}. Retrying...")
-                    continue
+                    # Use Pandas to align scores
+                    all_histories = []
+                    for run in fold_runs:
+                        # Fetch raw history to get the actual training step
+                        history = run.history(keys=[self.metric_to_monitor, "_step"], pandas=True)
 
-                # Use Pandas to align scores
-                all_histories = []
-                for run in fold_runs:
-                    # Fetch raw history to get the actual training step
-                    history = run.history(keys=[self.metric_to_monitor, "_step"], pandas=True)
-
-                    # Ensure the run has logged the metrics we need
-                    if not history.empty and self.metric_to_monitor in history.columns and "_step" in history.columns:
-                        # Use the real training step as the index
-                        history_clean = history[[self.metric_to_monitor, "_step"]].dropna()
-                        history_clean = history_clean.set_index("_step")
-                        history_clean = history_clean.rename(columns={self.metric_to_monitor: f"score_{run.name}"})
-                        
-                        # Ensure the index is int
-                        history_clean.index = history_clean.index.astype(int)
-                        
-                        # Remove duplicate steps, keeping the last score reported for a step
-                        history_clean = history_clean[~history_clean.index.duplicated(keep='last')]
-                        all_histories.append(history_clean)
-
-                if len(all_histories) < self.num_folds and not all_folds_finished:
-                    continue
-
-                if not all_histories:
-                    if all_folds_finished:
-                        logger.error("All fold processes finished but no history was found.")
-                        break
-                    else:
-                        continue # Wait for runs to appear
-
-                # Combine all individual fold histories into one DataFrame
-                combined_df = pd.concat(all_histories, axis=1)
-                combined_df = combined_df.sort_index()
-
-                # Implement conservative "high-water mark" aggregation
-                
-                # 1. Find the latest step reported by each fold
-                last_step_per_fold = {f"score_{run.name}": history.index.max() for run, history in zip(fold_runs, all_histories) if not history.empty}
-
-                # Ensure we have data from all folds before proceeding
-                if len(last_step_per_fold) < self.num_folds:
-                    if all_folds_finished:
-                        logger.error(f"Some folds finished without reporting any metrics. Found data for {len(last_step_per_fold)}/{self.num_folds} folds.")
-                        break
-                    else:
-                        continue
-
-                # 2. Determine the "high-water mark": the highest step completed by the SLOWEST fold
-                high_water_mark = min(last_step_per_fold.values())
-                
-                # 3. Forward-fill to get the last-reported-value for each fold at each step
-                aligned_df = combined_df.ffill()
-
-                # 4. Trim the dataframe to only include steps up to the high-water mark
-                aligned_df = aligned_df[aligned_df.index <= high_water_mark]
-                
-                # 5. Drop any rows at the very beginning before all folds have a value
-                aligned_df.dropna(inplace=True)
-
-                new_steps_logged = False
-                if not aligned_df.empty:
-                    # Calculate mean and std across folds for each step
-                    mean_scores = aligned_df.mean(axis=1)
-                    std_scores = aligned_df.std(axis=1)
-
-                    # Log any new steps that have been aggregated
-                    for step, avg_score in mean_scores.items():
-                        if step not in monitored_steps:
-                            std_score = std_scores.get(step, 0.0)
-                            # Log aggregated metrics against the custom training step
-                            self.aggregator_run.log({
-                                "live_avg_score": avg_score,
-                                "live_std_score": std_score,
-                                self.step_metric: int(step) # Use the custom step metric here
-                            }, commit=True)
+                        # Ensure the run has logged the metrics we need
+                        if not history.empty and self.metric_to_monitor in history.columns and "_step" in history.columns:
+                            # Use the real training step as the index
+                            history_clean = history[[self.metric_to_monitor, "_step"]].dropna()
+                            history_clean = history_clean.set_index("_step")
+                            history_clean = history_clean.rename(columns={self.metric_to_monitor: f"score_{run.name}"})
                             
-                            monitored_steps.add(step)
-                            new_steps_logged = True
-                
-                if new_steps_logged:
-                    last_log_time = time.time()
-                elif self._check_for_stalled_runs(last_log_time):
-                    logger.error("Stalled run detected. Terminating trial.")
-                    break 
+                            # Ensure the index is int
+                            history_clean.index = history_clean.index.astype(int)
+                            
+                            # Remove duplicate steps, keeping the last score reported for a step
+                            history_clean = history_clean[~history_clean.index.duplicated(keep='last')]
+                            all_histories.append(history_clean)
 
-                if all_folds_finished:
-                    logger.info("All fold processes have terminated. Finalizing aggregation.")
-                    break
+                    if len(all_histories) < self.num_folds and not all_folds_finished:
+                        continue
+
+                    if not all_histories:
+                        if all_folds_finished:
+                            logger.error("All fold processes finished but no history was found.")
+                            break
+                        else:
+                            continue # Wait for runs to appear
+
+                    # Combine all individual fold histories into one DataFrame
+                    combined_df = pd.concat(all_histories, axis=1)
+                    combined_df = combined_df.sort_index()
+
+                    # Implement conservative "high-water mark" aggregation
+                    
+                    # 1. Find the latest step reported by each fold
+                    last_step_per_fold = {f"score_{run.name}": history.index.max() for run, history in zip(fold_runs, all_histories) if not history.empty}
+
+                    # Ensure we have data from all folds before proceeding
+                    if len(last_step_per_fold) < self.num_folds:
+                        if all_folds_finished:
+                            logger.error(f"Some folds finished without reporting any metrics. Found data for {len(last_step_per_fold)}/{self.num_folds} folds.")
+                            break
+                        else:
+                            continue
+
+                    # 2. Determine the "high-water mark": the highest step completed by the SLOWEST fold
+                    high_water_mark = min(last_step_per_fold.values())
+                    
+                    # 3. Forward-fill to get the last-reported-value for each fold at each step
+                    aligned_df = combined_df.ffill()
+
+                    # 4. Trim the dataframe to only include steps up to the high-water mark
+                    aligned_df = aligned_df[aligned_df.index <= high_water_mark]
+                    
+                    # 5. Drop any rows at the very beginning before all folds have a value
+                    aligned_df.dropna(inplace=True)
+
+                    new_steps_logged = False
+                    if not aligned_df.empty:
+                        # Calculate mean and std across folds for each step
+                        mean_scores = aligned_df.mean(axis=1)
+                        std_scores = aligned_df.std(axis=1)
+
+                        # Log any new steps that have been aggregated
+                        for step, avg_score in mean_scores.items():
+                            if step not in monitored_steps:
+                                std_score = std_scores.get(step, 0.0)
+                                # Log aggregated metrics against the custom training step
+                                self.aggregator_run.log({
+                                    "live_avg_score": avg_score,
+                                    "live_std_score": std_score,
+                                    self.step_metric: int(step) # Use the custom step metric here
+                                }, commit=True)
+                                
+                                monitored_steps.add(step)
+                                new_steps_logged = True
+                    
+                    if new_steps_logged:
+                        last_log_time = time.time()
+                    elif self._check_for_stalled_runs(last_log_time):
+                        logger.error("Stalled run detected. Terminating trial.")
+                        break 
+
+                    if all_folds_finished:
+                        logger.info("All fold processes have terminated. Finalizing aggregation.")
+                        break
+            except KeyboardInterrupt:
+                logger.warning("KeyboardInterrupt received. Terminating trial gracefully.")
             
             # --- Final Summary ---
             if not monitored_steps:
