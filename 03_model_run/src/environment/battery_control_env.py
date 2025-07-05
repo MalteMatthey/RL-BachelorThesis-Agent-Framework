@@ -475,8 +475,12 @@ class BatteryControlEnv(gym.Env):
         if self.episode_mode == 'random':
             # For training: sample a random start point
             max_start_step = self.total_data_steps - self.episode_length
-            # Use the environment's random number generator for reproducibility
-            self.start_step = int(self.np_random.integers(0, max_start_step + 1))
+            if max_start_step <= 0:
+                # If episode length equals or exceeds total data, start at beginning
+                self.start_step = 0
+            else:
+                # Use the environment's random number generator for reproducibility
+                self.start_step = int(self.np_random.integers(0, max_start_step + 1))
         
         elif self.episode_mode == 'sequential':
             # For a full backtest (evaluation), always start at the beginning.
@@ -530,7 +534,9 @@ class BatteryControlEnv(gym.Env):
         logger.info(
             f"Environment reset. Episode starts at step {self.start_step}, "
             f"length: {self.episode_length} steps, "
-            f"initial SOC: {self.battery.get_soc_percent():.1f}%"
+            f"initial SOC: {self.battery.get_soc_percent():.1f}%, "
+            f"mode: {self.episode_mode}, "
+            f"is_eval: {self.is_evaluation_env}"
         )
         
         return initial_obs, info

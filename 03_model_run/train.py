@@ -136,6 +136,9 @@ def main(
         # Ensure episode_management exists, defaulting to an empty dict if not
         if 'episode_management' not in validation_env_params:
             validation_env_params['episode_management'] = {}
+        
+        # Create a deep copy of episode_management to avoid mutating the original
+        validation_env_params['episode_management'] = validation_env_params['episode_management'].copy()
         validation_env_params['episode_management']['mode'] = 'sequential'
         # Add an explicit flag to identify this as the special evaluation environment
         validation_env_params['is_evaluation_env'] = True
