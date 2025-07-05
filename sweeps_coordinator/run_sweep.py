@@ -50,6 +50,15 @@ def _flatten_hparams(raw_hparams):
     return flattened
 
 def run_sweep_trial(sweep_dir: Path):
+    """
+    Runs a single sweep trial.
+    
+    Args:
+        sweep_dir: Path to the sweep directory containing configuration
+        
+    Returns:
+        dict: Execution result dictionary with status, reason, and best_score
+    """
     # Create a unique group name using hash to ensure uniqueness
     group_seed = f"trial_{uuid.uuid4().hex[:8]}"
     group_hash = hashlib.md5(group_seed.encode()).hexdigest()[:12]
@@ -76,7 +85,11 @@ def run_sweep_trial(sweep_dir: Path):
         aggregator_run.tags = tuple(current_tags) + ("invalid-config",)
         aggregator_run.log({"best_avg_score": INVALID_CONFIG_PENALTY})
         aggregator_run.finish(exit_code=1)
-        return
+        return {
+            'status': 'failed',
+            'reason': 'Invalid hyperparameters detected',
+            'best_score': INVALID_CONFIG_PENALTY
+        }
 
     # 1. Create a unique directory for this trial
     trial_dir = Path.cwd() / sweep_dir / f"run_{aggregator_run.name}"
@@ -116,7 +129,11 @@ def run_sweep_trial(sweep_dir: Path):
         logger.error(f"Feature engineering failed for trial {aggregator_run.name}: {e}", exc_info=True)
         aggregator_run.log({"best_avg_score": FAILED_RUN_PENALTY})
         aggregator_run.finish(exit_code=1)
-        return
+        return {
+            'status': 'failed',
+            'reason': f'Feature engineering failed: {str(e)}',
+            'best_score': FAILED_RUN_PENALTY
+        }
 
     # 6. Prepare K-Fold subdirectories
     dev_df = pd.read_parquet(trial_dir / "processed_features_combined_train_val.parquet")
@@ -157,23 +174,113 @@ def run_sweep_trial(sweep_dir: Path):
         logger.info("No Hyperband termination detected. Using sequential fold executor.")
         executor = SequentialExecutor(aggregator_run, fold_dirs, group_name, sweep_config)
 
+    execution_result = None
     try:
-        executor.execute()
+        execution_result = executor.execute()
+        logger.info(f"Execution completed with status: {execution_result['status']}")
+        logger.info(f"Termination reason: {execution_result['reason']}")
+        logger.info(f"Best score achieved: {execution_result['best_score']}")
+        
+        # Log the execution result to W&B for visibility
+        aggregator_run.log({
+            "execution_status": execution_result['status'],
+            "termination_reason": execution_result['reason'],
+            "final_best_score": execution_result['best_score']
+        }, commit=True)
+        
+        # Add tags based on termination reason for easier filtering
+        current_tags = list(aggregator_run.tags) if aggregator_run.tags else []
+        if execution_result['status'] == 'hyperband_terminated':
+            current_tags.append("hyperband-terminated")
+        elif execution_result['status'] == 'early_stopped':
+            current_tags.append("early-stopped")
+        elif execution_result['status'] == 'interrupted':
+            current_tags.append("interrupted")
+        elif execution_result['status'] == 'failed':
+            current_tags.append("failed")
+        elif execution_result['status'] == 'completed':
+            current_tags.append("completed")
+        
+        aggregator_run.tags = tuple(current_tags)
+        
     except KeyboardInterrupt:
         logger.warning("Trial execution was interrupted (likely by agent stop command).")
+        execution_result = {
+            'status': 'interrupted',
+            'reason': 'Trial execution interrupted by agent stop command',
+            'best_score': FAILED_RUN_PENALTY
+        }
         # The executor's finally block will handle cleanup.
     except SystemExit:
         logger.warning("Trial execution was terminated (likely by Wandb hyperband).")
+        execution_result = {
+            'status': 'hyperband_terminated',
+            'reason': 'Trial terminated by Wandb Hyperband algorithm (SystemExit)',
+            'best_score': FAILED_RUN_PENALTY
+        }
         # The executor's finally block will handle cleanup.
     except Exception as e:
         logger.critical(f"An unhandled exception occurred during execution: {e}", exc_info=True)
+        execution_result = {
+            'status': 'failed',
+            'reason': f'Unhandled exception during execution: {str(e)}',
+            'best_score': FAILED_RUN_PENALTY
+        }
         aggregator_run.log({"best_avg_score": FAILED_RUN_PENALTY})
     finally:
+        # Log final execution result summary
+        if execution_result:
+            logger.info("=" * 80)
+            logger.info("FINAL EXECUTION SUMMARY")
+            logger.info("=" * 80)
+            logger.info(f"Status: {execution_result['status']}")
+            logger.info(f"Reason: {execution_result['reason']}")
+            logger.info(f"Best Score: {execution_result['best_score']}")
+            logger.info("=" * 80)
+        
         # Finish the run here, but the executor cleans up its own processes
         if aggregator_run:
              # Using wandb.finish() is more idiomatic and ensures proper cleanup
              wandb.finish()
+        
+        return execution_result
+    
+    return execution_result  # Return the execution result
 
+
+def get_execution_summary(execution_result):
+    """
+    Returns a formatted summary of the execution result.
+    
+    Args:
+        execution_result: Dictionary containing execution status and details
+        
+    Returns:
+        str: Formatted summary string
+    """
+    if not execution_result:
+        return "No execution result available"
+    
+    status_descriptions = {
+        'completed': 'Successfully completed all folds',
+        'hyperband_terminated': 'Terminated by Wandb Hyperband algorithm',
+        'early_stopped': 'Stopped early due to lack of improvement',
+        'failed': 'Failed due to an error',
+        'interrupted': 'Interrupted by user or system'
+    }
+    
+    status = execution_result['status']
+    reason = execution_result['reason']
+    score = execution_result['best_score']
+    
+    summary = f"""
+Execution Summary:
+- Status: {status.upper()}
+- Description: {status_descriptions.get(status, 'Unknown status')}
+- Reason: {reason}
+- Best Score: {score:.4f}
+"""
+    return summary
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
@@ -182,7 +289,32 @@ if __name__ == "__main__":
 
     sync_handler = start_b2_sync_and_wait(initial_only=True)
     time.sleep(3)  # Allow some time for sync to stabilize
+    
+    execution_result = None
     try:
-        run_sweep_trial(Path(args.sweep_dir))
+        execution_result = run_sweep_trial(Path(args.sweep_dir))
+        
+        # Print execution summary for visibility in logs
+        if execution_result:
+            summary = get_execution_summary(execution_result)
+            print("\n" + "="*80)
+            print("SWEEP TRIAL EXECUTION SUMMARY")
+            print("="*80)
+            print(summary)
+            print("="*80)
+            
+    except Exception as e:
+        logger.error(f"Sweep trial failed with unhandled exception: {e}", exc_info=True)
+        execution_result = {
+            'status': 'failed',
+            'reason': f'Unhandled exception in main: {str(e)}',
+            'best_score': FAILED_RUN_PENALTY
+        }
     finally:
         sync_handler.stop_sync()
+        
+        # Final log message for easy grep-ability
+        if execution_result:
+            logger.info(f"SWEEP_TRIAL_FINAL_STATUS: {execution_result['status']} | {execution_result['reason']} | Score: {execution_result['best_score']}")
+        else:
+            logger.info("SWEEP_TRIAL_FINAL_STATUS: unknown | No execution result available | Score: N/A")

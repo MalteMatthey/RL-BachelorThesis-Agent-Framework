@@ -29,7 +29,15 @@ class BaseExecutor:
         self.num_folds = len(fold_dirs)
 
     def execute(self):
-        """Executes the cross-validation strategy."""
+        """
+        Executes the cross-validation strategy.
+        
+        Returns:
+            Dict[str, Any]: Dictionary containing execution status and details:
+                - 'status': str - One of 'completed', 'hyperband_terminated', 'early_stopped', 'failed', 'interrupted'
+                - 'reason': str - Human-readable description of why execution ended
+                - 'best_score': float - Best score achieved (if any)
+        """
         raise NotImplementedError
 
 class SequentialExecutor(BaseExecutor):
@@ -37,40 +45,68 @@ class SequentialExecutor(BaseExecutor):
     def execute(self):
         logger.info("--- Starting Sequential Fold Execution ---")
         fold_scores = []
-        for i, fold_dir in enumerate(self.fold_dirs):
-            logger.info(f"--- Launching Training for {fold_dir.name} ({i+1}/{self.num_folds}) ---")
-            try:
-                process_env = os.environ.copy()
-                process_env["WANDB_GROUP"] = self.group_name
-                process_env["WANDB_JOB_TYPE"] = f"fold_{fold_dir.name[-1]}"
-                process_env.pop("WANDB_RUN_ID", None)
+        
+        try:
+            for i, fold_dir in enumerate(self.fold_dirs):
+                logger.info(f"--- Launching Training for {fold_dir.name} ({i+1}/{self.num_folds}) ---")
+                try:
+                    process_env = os.environ.copy()
+                    process_env["WANDB_GROUP"] = self.group_name
+                    process_env["WANDB_JOB_TYPE"] = f"fold_{fold_dir.name[-1]}"
+                    process_env.pop("WANDB_RUN_ID", None)
 
-                process = subprocess.run(
-                    [sys.executable, "start_run.py", "--run-folder", str(fold_dir), "--skip-feature-engineering"],
-                    env=process_env, capture_output=True, text=True, check=True
-                )
+                    process = subprocess.run(
+                        [sys.executable, "start_run.py", "--run-folder", str(fold_dir), "--skip-feature-engineering"],
+                        env=process_env, capture_output=True, text=True, check=True
+                    )
 
-                score = FAILED_RUN_PENALTY
-                for line in process.stdout.splitlines():
-                    if "FINAL_VALIDATION_SCORE_PER_STEP:" in line:
-                        score = float(line.split(":")[1].strip())
-                        logger.info(f"Extracted final score for {fold_dir.name}: {score}")
-                        break
-                
-                if score == FAILED_RUN_PENALTY:
-                    logger.warning(f"No FINAL_VALIDATION_SCORE_PER_STEP found in output for {fold_dir.name}")
+                    score = FAILED_RUN_PENALTY
+                    for line in process.stdout.splitlines():
+                        if "FINAL_VALIDATION_SCORE_PER_STEP:" in line:
+                            score = float(line.split(":")[1].strip())
+                            logger.info(f"Extracted final score for {fold_dir.name}: {score}")
+                            break
                     
-                fold_scores.append(score)
-                self.aggregator_run.log({f"fold_{fold_dir.name[-1]}_score": score}, commit=True)
-            except subprocess.CalledProcessError as e:
-                logger.error(f"Training failed for {fold_dir.name}:\n{e.stderr}")
-                fold_scores.append(FAILED_RUN_PENALTY)
+                    if score == FAILED_RUN_PENALTY:
+                        logger.warning(f"No FINAL_VALIDATION_SCORE_PER_STEP found in output for {fold_dir.name}")
+                        
+                    fold_scores.append(score)
+                    self.aggregator_run.log({f"fold_{fold_dir.name[-1]}_score": score}, commit=True)
+                except subprocess.CalledProcessError as e:
+                    logger.error(f"Training failed for {fold_dir.name}:\n{e.stderr}")
+                    fold_scores.append(FAILED_RUN_PENALTY)
 
-        if fold_scores:
-            best_avg_score = np.mean(fold_scores)
-            std_cv_score = np.std(fold_scores)
-            logger.info(f"--- CV Complete --- Avg Score: {best_avg_score:.4f}, Std: {std_cv_score:.4f}")
-            self.aggregator_run.log({"best_avg_score": best_avg_score, "std_cv_score": std_cv_score})
+            if fold_scores:
+                best_avg_score = np.mean(fold_scores)
+                std_cv_score = np.std(fold_scores)
+                logger.info(f"--- CV Complete --- Avg Score: {best_avg_score:.4f}, Std: {std_cv_score:.4f}")
+                self.aggregator_run.log({"best_avg_score": best_avg_score, "std_cv_score": std_cv_score})
+                
+                return {
+                    'status': 'completed',
+                    'reason': 'All folds completed successfully',
+                    'best_score': best_avg_score
+                }
+            else:
+                return {
+                    'status': 'failed',
+                    'reason': 'No valid fold scores obtained',
+                    'best_score': FAILED_RUN_PENALTY
+                }
+        except KeyboardInterrupt:
+            logger.warning("Sequential execution interrupted by user")
+            return {
+                'status': 'interrupted',
+                'reason': 'Execution interrupted by user (KeyboardInterrupt)',
+                'best_score': np.mean(fold_scores) if fold_scores else FAILED_RUN_PENALTY
+            }
+        except Exception as e:
+            logger.error(f"Sequential execution failed with exception: {e}")
+            return {
+                'status': 'failed',
+                'reason': f'Execution failed with exception: {str(e)}',
+                'best_score': np.mean(fold_scores) if fold_scores else FAILED_RUN_PENALTY
+            }
 
 class HyperbandExecutor(BaseExecutor):
     """
@@ -204,6 +240,12 @@ class HyperbandExecutor(BaseExecutor):
         return False
 
     def execute(self):
+        termination_status = {
+            'status': 'failed',
+            'reason': 'Unknown termination reason',
+            'best_score': FAILED_RUN_PENALTY
+        }
+        
         try:
             logger.info("--- Starting Hyperband Parallel Fold Execution ---")
             # Define the custom step metric itself to encourage the UI to use it as the default x-axis
@@ -218,6 +260,7 @@ class HyperbandExecutor(BaseExecutor):
             last_log_time = time.time()
             best_avg_score = -float('inf')
             early_stop_triggered = False
+            stalled_run_detected = False
 
             try:
                 while True:
@@ -226,6 +269,11 @@ class HyperbandExecutor(BaseExecutor):
                     # Check if early stopping was triggered in a previous iteration
                     if early_stop_triggered:
                         logger.info("Early stopping was triggered in a previous iteration, breaking loop.")
+                        termination_status = {
+                            'status': 'early_stopped',
+                            'reason': 'Aggregator early stopping triggered (no improvement detected)',
+                            'best_score': best_avg_score
+                        }
                         break
 
                     # Check for failed processes
@@ -276,6 +324,11 @@ class HyperbandExecutor(BaseExecutor):
                     if not all_histories:
                         if all_folds_finished:
                             logger.error("All fold processes finished but no history was found.")
+                            termination_status = {
+                                'status': 'failed',
+                                'reason': 'All fold processes finished but no metrics were logged',
+                                'best_score': FAILED_RUN_PENALTY
+                            }
                             break
                         else:
                             continue # Wait for runs to appear
@@ -293,6 +346,11 @@ class HyperbandExecutor(BaseExecutor):
                     if len(last_step_per_fold) < self.num_folds:
                         if all_folds_finished:
                             logger.error(f"Some folds finished without reporting any metrics. Found data for {len(last_step_per_fold)}/{self.num_folds} folds.")
+                            termination_status = {
+                                'status': 'failed',
+                                'reason': f'Some folds finished without reporting metrics ({len(last_step_per_fold)}/{self.num_folds} folds reported)',
+                                'best_score': FAILED_RUN_PENALTY
+                            }
                             break
                         else:
                             continue
@@ -343,25 +401,69 @@ class HyperbandExecutor(BaseExecutor):
                         last_log_time = time.time()
                     elif self._check_for_stalled_runs(last_log_time):
                         logger.error("Stalled run detected. Terminating trial.")
+                        stalled_run_detected = True
+                        termination_status = {
+                            'status': 'failed',
+                            'reason': 'Stalled run detected (no new steps logged for extended period)',
+                            'best_score': best_avg_score
+                        }
                         break 
 
                     if all_folds_finished:
                         logger.info("All fold processes have terminated. Finalizing aggregation.")
+                        termination_status = {
+                            'status': 'completed',
+                            'reason': 'All folds completed successfully',
+                            'best_score': best_avg_score
+                        }
                         break
+                        
             except KeyboardInterrupt:
                 logger.warning("KeyboardInterrupt received. Terminating trial gracefully.")
+                termination_status = {
+                    'status': 'interrupted',
+                    'reason': 'Execution interrupted by user (KeyboardInterrupt)',
+                    'best_score': best_avg_score
+                }
+            except SystemExit:
+                logger.warning("SystemExit received. Likely terminated by Wandb hyperband.")
+                termination_status = {
+                    'status': 'hyperband_terminated',
+                    'reason': 'Trial terminated by Wandb Hyperband algorithm',
+                    'best_score': best_avg_score
+                }
             
             # --- Final Summary ---
-            if not monitored_steps:
+            if not monitored_steps and termination_status['status'] not in ['interrupted', 'hyperband_terminated']:
                 logger.error("No steps were aggregated. Logging failure for the trial.")
                 self.aggregator_run.log({"best_avg_score": FAILED_RUN_PENALTY})
+                termination_status = {
+                    'status': 'failed',
+                    'reason': 'No steps were successfully aggregated',
+                    'best_score': FAILED_RUN_PENALTY
+                }
             else:
                 # After the loop, aligned_df holds the last valid state
-                if not aligned_df.empty:
+                if not early_stop_triggered and not stalled_run_detected and monitored_steps:
                     logger.info("--- CV Complete ---")
                     # The best_avg_score is already logged live, no need to log a final one.
-                else:
+                elif not monitored_steps:
                     logger.error("No steps were ever fully aligned. Logging failure.")
                     self.aggregator_run.log({"best_avg_score": FAILED_RUN_PENALTY})
+                    if termination_status['status'] not in ['interrupted', 'hyperband_terminated']:
+                        termination_status = {
+                            'status': 'failed',
+                            'reason': 'No steps were successfully aligned across folds',
+                            'best_score': FAILED_RUN_PENALTY
+                        }
+        except Exception as e:
+            logger.error(f"Hyperband execution failed with unexpected exception: {e}", exc_info=True)
+            termination_status = {
+                'status': 'failed',
+                'reason': f'Unexpected exception during execution: {str(e)}',
+                'best_score': best_avg_score if 'best_avg_score' in locals() else FAILED_RUN_PENALTY
+            }
         finally:
             self._cleanup_processes()
+            
+        return termination_status
