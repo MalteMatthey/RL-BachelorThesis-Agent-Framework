@@ -378,10 +378,10 @@ class BatteryControlEnv(gym.Env):
         if self._is_empty_dataset:
             raise RuntimeError("Cannot step in an environment with empty dataset. This should have been skipped during validation.")
             
-        # Check if episode is already terminated based on steps taken in current episode
+        # Check if episode is already done (terminated or truncated)
         steps_taken = self.current_step - self.start_step
-        if steps_taken >= self.episode_length:
-            raise RuntimeError("Episode is already terminated and should be reset.")
+        if steps_taken >= self.episode_length or self.current_step >= self.total_data_steps:
+            raise RuntimeError("Episode is already done and should be reset.")
         # 1. Get prices for the current period (t), which are known in advance.
         electricity_price, feed_in_price = self.data_source.get_price_data(self.current_step)
         
@@ -411,8 +411,12 @@ class BatteryControlEnv(gym.Env):
         
         # 8. Check if the episode has concluded.
         steps_taken = self.current_step - self.start_step
+        
+        # Termination condition: The agent has run for the desired episode length.
         terminated = bool(steps_taken >= self.episode_length)
-        truncated = False  # We don't truncate episodes early.
+        
+        # Truncation condition: The agent has run out of data.
+        truncated = bool(self.current_step >= self.total_data_steps)
         
         # 9. Get the observation for the NEXT timestep (t+1).
         #    This observation will contain lagged data from period t, preparing the agent
@@ -437,12 +441,16 @@ class BatteryControlEnv(gym.Env):
         else:
             info['action_value'] = action
 
-        if terminated:
+        if terminated or truncated:
             self.episode_stats['battery_cycles'] = self.battery.charge_cycles
             # Create a copy of episode_stats to prevent reset() from affecting the callback
             info['episode_stats'] = self.episode_stats.copy()
-            logger.info(f"Episode completed. Total cost: {self.episode_stats['total_cost']:.4f} EUR, "
-                       f"Total reward: {self.episode_stats['total_reward']:.4f}")
+            if terminated:
+                logger.info(f"Episode completed (terminated). Total cost: {self.episode_stats['total_cost']:.4f} EUR, "
+                           f"Total reward: {self.episode_stats['total_reward']:.4f}")
+            else:
+                logger.info(f"Episode completed (truncated by data boundary). Total cost: {self.episode_stats['total_cost']:.4f} EUR, "
+                           f"Total reward: {self.episode_stats['total_reward']:.4f}")
         
         return next_obs, reward, terminated, truncated, info
     
@@ -473,14 +481,13 @@ class BatteryControlEnv(gym.Env):
         
         # Reset environment state
         if self.episode_mode == 'random':
-            # For training: sample a random start point
-            max_start_step = self.total_data_steps - self.episode_length
-            if max_start_step <= 0:
-                # If episode length equals or exceeds total data, start at beginning
-                self.start_step = 0
-            else:
-                # Use the environment's random number generator for reproducibility
-                self.start_step = int(self.np_random.integers(0, max_start_step + 1))
+            # For training: Allow episodes to start at ANY point in the dataset,
+            # even if the full episode_length can't be completed from there.
+            # The episode will just be shorter in that case (truncated by the data boundary).
+            max_start_step = self.total_data_steps - 1  # Can start on the very last step
+            
+            # Use the environment's random number generator for reproducibility
+            self.start_step = int(self.np_random.integers(0, max_start_step + 1))
         
         elif self.episode_mode == 'sequential':
             # For a full backtest (evaluation), always start at the beginning.
