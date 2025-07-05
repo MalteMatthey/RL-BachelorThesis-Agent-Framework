@@ -28,3 +28,4 @@ raw_data
 
 wandb
 03_model_run/src/environment/test_env_speed.py
+query_wandb.py

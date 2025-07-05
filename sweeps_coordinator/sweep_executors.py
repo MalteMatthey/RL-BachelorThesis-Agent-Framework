@@ -76,6 +76,7 @@ class HyperbandExecutor(BaseExecutor):
     """
     Executes folds in parallel, monitoring them via the W&B API to provide
     live, per-step aggregated metrics for Hyperband early stopping.
+    Includes an additional, internal early stopping mechanism for the aggregator run itself.
     """
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -83,6 +84,23 @@ class HyperbandExecutor(BaseExecutor):
         self.step_metric = "training_step"  # Use a custom name for the step metric
         self.metric_to_monitor = METRIC_TO_MONITOR
         self.processes = {}
+
+        # Aggregator Early Stopping Initialization
+        self.es_config = self.sweep_config.get("aggregator_early_stopping")
+        self.es_enabled = isinstance(self.es_config, dict)
+
+        if self.es_enabled:
+            # Goal is always to maximize the score for this executor
+            self.es_patience = int(self.es_config.get("patience", 10))
+            self.es_min_delta = float(self.es_config.get("min_delta", 0.0))
+            self.es_min_evals = int(self.es_config.get("min_evals", 0))
+            self.es_patience_counter = 0
+            self.es_best_metric_val = -float('inf')
+            self.es_evals_observed = 0
+            logger.info(
+                f"Aggregator early stopping enabled: "
+                f"patience={self.es_patience}, min_delta={self.es_min_delta}, min_evals={self.es_min_evals}."
+            )
 
     def _launch_fold_processes(self) -> Dict[str, subprocess.Popen]:
         """Launches all fold training scripts as non-blocking subprocesses."""
@@ -152,6 +170,38 @@ class HyperbandExecutor(BaseExecutor):
                     logger.error(f"Error during cleanup of process {p.pid}: {e}")
         logger.info("Cleanup complete.")
 
+    def _check_aggregator_early_stopping(self, current_score: float) -> bool:
+        """
+        Checks if the aggregator run should be stopped early based on its own performance.
+        This is an additional check to the Hyperband algorithm itself.
+
+        Args:
+            current_score: The live average score for the current step.
+
+        Returns:
+            True if the trial should be stopped, False otherwise.
+        """
+        self.es_evals_observed += 1
+
+        # Always track the best score seen so far. The goal is to maximize.
+        if current_score > self.es_best_metric_val + self.es_min_delta:
+            self.es_best_metric_val = current_score
+            self.es_patience_counter = 0
+        else:
+            # Only increment patience if we are past the warmup period
+            if self.es_evals_observed > self.es_min_evals:
+                self.es_patience_counter += 1
+
+        # Check for stopping condition only after the minimum number of evals have been observed
+        if self.es_evals_observed > self.es_min_evals and self.es_patience_counter >= self.es_patience:
+            logger.info(
+                f"--- AGGREGATOR EARLY STOPPING TRIGGERED --- "
+                f"No improvement > {self.es_min_delta} for {self.es_patience} evals (after {self.es_min_evals} initial evals). "
+                f"Best score achieved: {self.es_best_metric_val:.4f}"
+            )
+            return True
+
+        return False
 
     def execute(self):
         try:
@@ -167,6 +217,7 @@ class HyperbandExecutor(BaseExecutor):
             monitored_steps = set()
             last_log_time = time.time()
             best_avg_score = -float('inf')
+            early_stop_triggered = False
 
             try:
                 while True:
@@ -276,6 +327,15 @@ class HyperbandExecutor(BaseExecutor):
                                 monitored_steps.add(step)
                                 new_steps_logged = True
                     
+                                # Early Stopping Check
+                                if self.es_enabled:
+                                    if self._check_aggregator_early_stopping(avg_score):
+                                        early_stop_triggered = True
+                                        break  # Exit for-loop over new steps
+                        
+                        if early_stop_triggered:
+                            break # Exit main while-loop
+
                     if new_steps_logged:
                         last_log_time = time.time()
                     elif self._check_for_stalled_runs(last_log_time):
