@@ -16,7 +16,8 @@ early_terminate:
   # Bracket 2: floor(max_iter / (eta ** s-1))
   # ...
   # Bracket n: floor(max_iter / (eta ** 1))
-  max_iter: 250 # Maximum number of iterations steps for the sweep.
+  min_iter: 106  # Minimum number of iterations before considering early stopping.
+  # max_iter: 1000 # Maximum number of iterations steps for the sweep.
   strict: true
 
 command:
@@ -32,8 +33,6 @@ parameters:
   # ===================================================================
   data_folder_name:
     value: "estonia2023_household_id_2_001"
-  policy_name:
-    value: "MlpPolicy" # Assumed to be MlpPolicy for this type of data
 
   # Test sets are defined here.
   # The training/validation split is handled by the sweep coordinator script, likely using k-fold.
@@ -44,20 +43,20 @@ parameters:
 
   aggregator_early_stopping:   # Early stopping configuration for the aggregator run when using Hyperband. Can be safely removed when using aggregator stopping for early stopping.
     value:
-      patience: 12             # Stop after 12 aggregated evals with no improvement
+      patience: 15             # Stop after 15 aggregated evals with no improvement
       min_delta: 0.0           # Minimum change to be considered an improvement
-      min_evals: 20            # Wait for 20 aggregated evals before checking for early stopping
+      min_evals: 106           # Wait for 106 aggregated evals before checking for early stopping (for worst case PPO config the first policy update is after 4096 n_steps * 256 n_envs = 1,048,576 steps)
 
   training_params:
     value:
-      n_envs: 256              # Number of parallel environments for training (the other values are adjusted accordingly, if higher than 1)
-      total_timesteps: 5000000 # Number of training steps
-      save_freq: 50000         # How often to save the model
-      eval_freq: 10000         # How often to run validation
-      early_stopping:          # Early stopping per fold - can be safely removed, when using Hyperband and aggregator stopping for early stopping.
-        patience: 7            # Stop after 7 evals with no improvement
-        min_evals: 20          # Start checking for early stopping after 20 evals
-      verbose: 1               # Verbosity level for algorithm output
+      n_envs: 256               # Number of parallel environments for training (the other values are adjusted accordingly, if higher than 1)
+      total_timesteps: 10000000 # Number of training steps
+      save_freq: 50000          # How often to save the model
+      eval_freq: 10000          # How often to run validation
+      early_stopping:           # Early stopping per fold - can be safely removed, when using Hyperband and aggregator stopping for early stopping.
+        patience: 7             # Stop after 7 evals with no improvement
+        min_evals: 20           # Start checking for early stopping after 20 evals
+      verbose: 1                # Verbosity level for algorithm output
 
   environment_params:
     value:
@@ -70,6 +69,8 @@ parameters:
 
   # 1. Basic architecture decisions (Global)
   # ========================================
+  policy_name:
+    value: ["MlpPolicy", "MlpLstmPolicy"]
   algorithm:
     values: [DQN, PPO, SAC, TD3]
   episode_duration_steps:
@@ -114,7 +115,17 @@ parameters:
   use_sde: # For PPO, SAC
     values: [true, false]
 
-  # 4. DQN-specific hyperparameters
+  # 4. LSTM-Specific Hyperparameters (for MlpLstmPolicy)
+  # These will be ignored if policy_name is "MlpPolicy"
+  lstm_hidden_size:
+    values: [64, 128, 256]
+  n_lstm_layers:
+    values: [1, 2]
+  # For actor-critic algorithms, you can choose if the critic also uses an LSTM
+  enable_critic_lstm:
+    values: [true, false]
+
+  # 5. DQN-specific hyperparameters
   # ===============================
   dqn_learning_rate:
     distribution: log_uniform_values
@@ -139,7 +150,7 @@ parameters:
     min: 1.0
     max: 20.0
 
-  # 5. PPO-specific hyperparameters
+  # 6. PPO-specific hyperparameters
   # ===============================
   ppo_learning_rate:
     distribution: log_uniform_values
@@ -176,10 +187,10 @@ parameters:
     min: 0.1
     max: 5.0
 
-  # 6. Off-Policy (SAC/TD3/DQN) shared hyperparameters
+  # 7. Off-Policy (SAC/TD3/DQN) shared hyperparameters
   # ==================================================
   off_policy_buffer_size:
-    values: [100000, 200000, 500000]
+    values: [100000, 200000, 500000, 1000000]
   off_policy_batch_size:
     values: [128, 256, 512]
   off_policy_tau: # For soft-updates in SAC and TD3
@@ -191,9 +202,9 @@ parameters:
   off_policy_gradient_steps:
     values: [1, 4, 8]
   learning_starts:
-    values: [1000, 5000, 10000]
+    values: [10000, 20000, 50000] # Start training after a certain number of steps to allow for initial exploration
 
-  # 7. SAC-specific hyperparameters
+  # 8. SAC-specific hyperparameters
   # ===============================
   sac_learning_rate:
     distribution: log_uniform_values
@@ -206,7 +217,7 @@ parameters:
   sac_ent_coef:
     values: ['auto', 0.001, 0.005, 0.01, 0.05]
 
-  # 8. TD3-specific hyperparameters
+  # 9. TD3-specific hyperparameters
   # ===============================
   td3_learning_rate:
     distribution: log_uniform_values
