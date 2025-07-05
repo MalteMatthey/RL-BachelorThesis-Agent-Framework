@@ -43,12 +43,8 @@ def validate_hparams(hparams: Dict[str, Any]) -> bool:
 
     # --- Policy and Algorithm Compatibility Validation ---
     if policy == 'MlpLstmPolicy':
-        if algo in DISCRETE_ONLY_ALGS:
-            logger.error(f"Validation Error: Algorithm '{algo}' is not compatible with 'MlpLstmPolicy'. Use PPO, SAC, or TD3.")
-            is_valid = False
-        
-        if hparams.get('enable_critic_lstm') and algo in DISCRETE_ONLY_ALGS:
-            logger.error(f"Validation Error: 'enable_critic_lstm' is not applicable to non-actor-critic algorithm '{algo}'.")
+        if not algo == 'PPO':
+            logger.error(f"Validation Error: Algorithm '{algo}' is not compatible with 'MlpLstmPolicy'. Use PPO.")
             is_valid = False
 
     if not is_valid:
@@ -95,8 +91,6 @@ def build_model_params(hparams: Dict[str, Any], run_name: str, validation_sets: 
         policy_kwargs.update({
             "lstm_hidden_size": hparams['lstm_hidden_size'],
             "n_lstm_layers": hparams['n_lstm_layers'],
-            # enable_critic_lstm is only relevant for Actor-Critic algorithms
-            "enable_critic_lstm": hparams['enable_critic_lstm'] if algo in ACTOR_CRITIC_ALGS else False
         })
 
     # --- 2. Build `sb3_params` dictionary based on the selected algorithm ---

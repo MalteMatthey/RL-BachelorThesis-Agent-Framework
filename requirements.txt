@@ -8,6 +8,7 @@ timezonefinder>=6.0.0
 scikit-learn>=1.0.0
 gymnasium
 stable-baselines3[extra]
+sb3-contrib
 torch
 wandb
 watchdog

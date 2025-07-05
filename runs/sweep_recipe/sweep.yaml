@@ -121,9 +121,6 @@ parameters:
     values: [64, 128, 256]
   n_lstm_layers:
     values: [1, 2]
-  # For actor-critic algorithms, you can choose if the critic also uses an LSTM
-  enable_critic_lstm:
-    values: [true, false]
 
   # 5. DQN-specific hyperparameters
   # ===============================

@@ -7,11 +7,20 @@ from typing import Dict, Any, Optional
 import torch
 import logging
 
+# --- Standard SB3 Imports ---
 from stable_baselines3 import DQN, PPO, A2C, SAC, TD3
 from stable_baselines3.common.env_checker import check_env
-from stable_baselines3.common.vec_env import VecEnv, DummyVecEnv, SubprocVecEnv
+from stable_baselines3.common.vec_env import VecEnv, DummyVecEnv
 from stable_baselines3.common.env_util import make_vec_env
 
+# --- Recurrent RL Imports (from sb3-contrib) ---
+try:
+    from sb3_contrib import RecurrentPPO
+    SB3_CONTRIB_AVAILABLE = True
+except ImportError:
+    RecurrentPPO = None
+    SB3_CONTRIB_AVAILABLE = False
+    
 from data.data_source import DataSource
 from environment.battery import Battery
 from environment.battery_control_env import BatteryControlEnv
@@ -24,7 +33,9 @@ ALGO_MAP = {
     'PPO': PPO,
     'A2C': A2C,
     'SAC': SAC,
-    'TD3': TD3
+    'TD3': TD3,
+    # Add RecurrentPPO to the map for convenience, though we'll select it logically
+    'RecurrentPPO': RecurrentPPO
 }
 
 # Activation function mapping
@@ -98,7 +109,8 @@ def create_environment(
 
 def create_model(env, model_params: Dict[str, Any], checkpoint_path: Optional[Path] = None):
     """
-    Initializes a Stable-Baselines3 RL model from configuration.
+    Initializes a Stable-Baselines3 RL model from configuration,
+    intelligently selecting RecurrentPPO when MlpLstmPolicy is used.
     
     Args:
         env: The environment to train on
@@ -110,12 +122,35 @@ def create_model(env, model_params: Dict[str, Any], checkpoint_path: Optional[Pa
         
     Raises:
         ValueError: If unknown algorithm or activation function is specified
+        ImportError: If sb3_contrib is not available for RecurrentPPO
     """
     algo_name = model_params['algorithm']['name'].upper()
-    if algo_name not in ALGO_MAP:
-        raise ValueError(f"Unknown algorithm: {algo_name}. Available: {list(ALGO_MAP.keys())}")
     
-    AlgorithmClass = ALGO_MAP[algo_name]
+    # Get the policy string from sb3_params
+    sb3_params = model_params.get("sb3_params", {}).copy()
+    policy_name = sb3_params.get("policy", "MlpPolicy") # Default to MlpPolicy if not specified
+
+    AlgorithmClass = None
+
+    # Intelligent selection for PPO vs RecurrentPPO
+    if algo_name == 'PPO':
+        if policy_name == 'MlpLstmPolicy':
+            if not SB3_CONTRIB_AVAILABLE:
+                raise ImportError("sb3_contrib is not installed. Please install it to use MlpLstmPolicy: pip install sb3_contrib")
+            AlgorithmClass = RecurrentPPO
+            logger.info("MlpLstmPolicy detected for PPO. Switching to RecurrentPPO algorithm.")
+        else:
+            AlgorithmClass = PPO
+            logger.info(f"{policy_name} detected for PPO. Using standard PPO algorithm.")
+    else:
+        # Standard logic for all other algorithms
+        if algo_name not in ALGO_MAP:
+            raise ValueError(f"Unknown algorithm: {algo_name}. Available: {list(ALGO_MAP.keys())}")
+        AlgorithmClass = ALGO_MAP[algo_name]
+
+    if AlgorithmClass is None:
+        raise ValueError(f"Could not determine the algorithm class for '{algo_name}'.")
+    
     # If checkpoint_path is provided, load from checkpoint
     if checkpoint_path:
         if not checkpoint_path.exists():
@@ -171,13 +206,16 @@ def create_model(env, model_params: Dict[str, Any], checkpoint_path: Optional[Pa
             raise ValueError(f"Unknown activation function string: {act_str}. Available: {list(ACTIVATION_MAP.keys())}")
 
     # Create and return the model
+    # The policy is passed as a string directly to the algorithm
     model = AlgorithmClass(
+        policy=policy_name,
         env=env,
         policy_kwargs=policy_kwargs,
-        **model_params["sb3_params"]
+        **sb3_params
     )
     
-    logger.info(f"Created {algo_name} model with policy architecture: {policy_kwargs.get('net_arch', 'default')}")
+    logger.info(f"Created {AlgorithmClass.__name__} model with policy {policy_name}")
+    logger.info(f"Policy network architecture: {policy_kwargs.get('net_arch', 'default')}")
     return model
 
 
@@ -202,9 +240,15 @@ def create_wandb_config(model_params: Dict[str, Any], household_config: Dict[str
     else:
         action_space_size = -1  # Use -1 to indicate continuous action space
     
+    # Make a copy of sb3_params to avoid modifying the original dict
+    sb3_params_log = model_params.get("sb3_params", {}).copy()
+    # Add policy to wandb config for clarity, even if it's removed for model creation
+    if "policy" not in sb3_params_log:
+        sb3_params_log["policy"] = model_params.get("sb3_params", {}).get("policy", "MlpPolicy")
+
     return {
         # Model parameters
-        **model_params["sb3_params"],
+        **sb3_params_log,
         "algorithm": model_params["algorithm"]["name"],
         "total_timesteps": model_params["training"]["total_timesteps"],
         "run_name": model_params["run_name"],
