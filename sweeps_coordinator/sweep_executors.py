@@ -222,7 +222,12 @@ class HyperbandExecutor(BaseExecutor):
             try:
                 while True:
                     time.sleep(API_POLLING_INTERVAL)
-                    
+
+                    # Check if early stopping was triggered in a previous iteration
+                    if early_stop_triggered:
+                        logger.info("Early stopping was triggered in a previous iteration, breaking loop.")
+                        break
+
                     # Check for failed processes
                     running_processes = 0
                     for run_name, p in self.processes.items():
@@ -333,8 +338,6 @@ class HyperbandExecutor(BaseExecutor):
                                         early_stop_triggered = True
                                         break  # Exit for-loop over new steps
                         
-                        if early_stop_triggered:
-                            break # Exit main while-loop
 
                     if new_steps_logged:
                         last_log_time = time.time()
