@@ -75,6 +75,9 @@ def run_sweep_trial(sweep_dir: Path):
     with open(sweep_dir / "sweep.yaml", 'r') as f:
         sweep_config = yaml.safe_load(f)
     
+    # Get the metric to optimize from the sweep configuration
+    wandb_metric_to_optimize = sweep_config['metric']['name']
+    
     # Flatten the hyperparameters to handle the new nested format
     hparams = _flatten_hparams(raw_hparams)
 
@@ -83,7 +86,7 @@ def run_sweep_trial(sweep_dir: Path):
         # Handle case where tags might be None
         current_tags = aggregator_run.tags if aggregator_run.tags else []
         aggregator_run.tags = tuple(current_tags) + ("invalid-config",)
-        aggregator_run.log({"best_avg_score": INVALID_CONFIG_PENALTY})
+        aggregator_run.log({wandb_metric_to_optimize: INVALID_CONFIG_PENALTY})
         aggregator_run.finish(exit_code=1)
         return {
             'status': 'failed',
@@ -127,7 +130,7 @@ def run_sweep_trial(sweep_dir: Path):
         logger.info(f"Feature Engineering complete for trial. Results are in {trial_dir}")
     except Exception as e:
         logger.error(f"Feature engineering failed for trial {aggregator_run.name}: {e}", exc_info=True)
-        aggregator_run.log({"best_avg_score": FAILED_RUN_PENALTY})
+        aggregator_run.log({wandb_metric_to_optimize: FAILED_RUN_PENALTY})
         aggregator_run.finish(exit_code=1)
         return {
             'status': 'failed',
@@ -226,7 +229,7 @@ def run_sweep_trial(sweep_dir: Path):
             'reason': f'Unhandled exception during execution: {str(e)}',
             'best_score': FAILED_RUN_PENALTY
         }
-        aggregator_run.log({"best_avg_score": FAILED_RUN_PENALTY})
+        aggregator_run.log({wandb_metric_to_optimize: FAILED_RUN_PENALTY})
     finally:
         # Log final execution result summary
         if execution_result:
@@ -244,9 +247,6 @@ def run_sweep_trial(sweep_dir: Path):
              wandb.finish()
         
         return execution_result
-    
-    return execution_result  # Return the execution result
-
 
 def get_execution_summary(execution_result):
     """

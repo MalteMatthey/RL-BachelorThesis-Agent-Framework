@@ -120,6 +120,7 @@ class HyperbandExecutor(BaseExecutor):
         self.step_metric = "training_step"  # Use a custom name for the step metric
         self.metric_to_monitor = METRIC_TO_MONITOR
         self.processes = {}
+        self.stderr_files = {}
 
         # Aggregator Early Stopping Initialization
         self.es_config = self.sweep_config.get("aggregator_early_stopping")
@@ -142,6 +143,7 @@ class HyperbandExecutor(BaseExecutor):
         """Launches all fold training scripts as non-blocking subprocesses."""
         self.processes = {}
         self.fold_run_names = []
+        self.stderr_files = {}  # Track stderr log files
         
         for i, fold_dir in enumerate(self.fold_dirs):
             with open(fold_dir / "model_params.json", 'r') as f:
@@ -171,17 +173,43 @@ class HyperbandExecutor(BaseExecutor):
             except Exception:
                 pass
             
-            p = subprocess.Popen(
-                [sys.executable, "start_run.py", "--run-folder", str(fold_dir), "--skip-feature-engineering"],
-                env=process_env,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL
-            )
-            self.processes[run_name] = p
-            logger.info(f"Launched process {p.pid} for {run_name}")
+            # Create stderr log file for this process
+            stderr_log_path = fold_dir / f"{run_name}_stderr.log"
+            self.stderr_files[run_name] = stderr_log_path
+            
+            with open(stderr_log_path, 'w') as stderr_file:
+                p = subprocess.Popen(
+                    [sys.executable, "start_run.py", "--run-folder", str(fold_dir), "--skip-feature-engineering"],
+                    env=process_env,
+                    stdout=subprocess.DEVNULL,
+                    stderr=stderr_file
+                )
+                self.processes[run_name] = p
+                logger.info(f"Launched process {p.pid} for {run_name}, stderr logged to {stderr_log_path}")
         
         time.sleep(5) # Give processes a moment to initialize and appear in the API
         return self.processes
+
+    def _get_crash_details(self, run_name: str, max_lines: int = 10) -> str:
+        """Get the last few lines of stderr from a crashed process for debugging."""
+        try:
+            stderr_path = self.stderr_files.get(run_name)
+            if not stderr_path or not stderr_path.exists():
+                return "No stderr log available"
+            
+            with open(stderr_path, 'r') as f:
+                lines = f.readlines()
+                if not lines:
+                    return "Empty stderr log"
+                
+                # Get last few lines, removing empty lines
+                relevant_lines = [line.strip() for line in lines[-max_lines:] if line.strip()]
+                if not relevant_lines:
+                    return "No error output in stderr"
+                
+                return " | ".join(relevant_lines)
+        except Exception as e:
+            return f"Error reading stderr log: {str(e)}"
 
     def _check_for_stalled_runs(self, last_logged_step_time):
         """Check if any run has stalled and log an error if so."""
@@ -276,12 +304,31 @@ class HyperbandExecutor(BaseExecutor):
                         }
                         break
 
-                    # Check for failed processes
+                    # Check for failed or completed processes
                     running_processes = 0
+                    crashed_processes = 0
+                    crashed_details = []
                     for run_name, p in self.processes.items():
-                        if p.poll() is None:
+                        poll_result = p.poll()
+                        if poll_result is None:
                             running_processes += 1
+                        elif poll_result != 0:
+                            logger.error(f"Child process for {run_name} (PID: {p.pid}) crashed with exit code {poll_result}.")
+                            crashed_processes += 1
+                            # Get stderr details for debugging
+                            stderr_details = self._get_crash_details(run_name)
+                            crashed_details.append(f"{run_name}(PID:{p.pid},exit:{poll_result}): {stderr_details}")
                     
+                    if crashed_processes > 0:
+                        logger.error(f"{crashed_processes} child process(es) crashed. Terminating trial.")
+                        crashed_info = " || ".join(crashed_details)
+                        termination_status = {
+                            'status': 'failed',
+                            'reason': f'{crashed_processes} child process(es) crashed: {crashed_info}',
+                            'best_score': FAILED_RUN_PENALTY
+                        }
+                        break
+
                     all_folds_finished = (running_processes == 0)
 
                     try:
