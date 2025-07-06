@@ -234,4 +234,44 @@ def create_wandb_config(model_params: Dict[str, Any], household_config: Dict[str
         data_source: Data source for feature information
         
     Returns:
-        Dictionary containing all relevant configuration for W
+        Dictionary containing all relevant configuration for W&B
+    """
+    # Determine action space size
+    action_space_config = model_params.get("environment", {}).get("action_space", {})
+    action_space_type = action_space_config.get("type", "discrete")
+    
+    if action_space_type == "discrete":
+        action_space_size = len(action_space_config.get("actions", ["charge", "idle", "discharge"]))
+    else:
+        action_space_size = -1  # Use -1 to indicate continuous action space
+    
+    # Make a copy of sb3_params to avoid modifying the original dict
+    sb3_params_log = model_params.get("sb3_params", {}).copy()
+    # Add policy to wandb config for clarity, even if it's removed for model creation
+    if "policy" not in sb3_params_log:
+        sb3_params_log["policy"] = model_params.get("sb3_params", {}).get("policy", "MlpPolicy")
+
+    return {
+        # Model parameters
+        **sb3_params_log,
+        "algorithm": model_params["algorithm"]["name"],
+        "total_timesteps": model_params["training"]["total_timesteps"],
+        "run_name": model_params["run_name"],
+        
+        # Environment parameters
+        "episode_duration_steps": model_params["environment"]["episode_management"]["duration_steps"],  # Actual episode duration
+        "total_dataset_timesteps": len(data_source),  # Total available data timesteps in dataset
+        "battery_capacity_kwh": household_config["battery_configuration"]["battery_capacity_kwh"],
+        "battery_max_power_kw": household_config["battery_configuration"]["battery_max_charge_power"],
+        "data_timesteps": len(data_source),
+        "observation_dim": len(data_source.get_observation_feature_names()) + 1,  # +1 for battery SOC
+        "action_space_type": action_space_type,
+        "action_space_size": action_space_size,
+        
+        # Policy architecture
+        "policy_net_arch": model_params.get("policy_kwargs", {}).get("net_arch", []),
+        "features": data_source.get_observation_feature_names(),
+        
+        # Environment configuration
+        **model_params.get("environment", {}),
+    }
