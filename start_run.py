@@ -22,6 +22,10 @@ import re
 import time
 from pathlib import Path
 import argparse
+import subprocess
+import cProfile
+import pstats
+import signal
 
 # Add the B2 sync functionality
 sys.path.append(str(Path(__file__).parent / "runs"))
@@ -457,6 +461,34 @@ def run_pipeline(run_folder_name: str, use_wandb: bool = True, resume: bool = Fa
         print(f"Error in orchestrated run: {e}")
         raise
 
+def print_profiler_instructions(profile_path):
+    """Prints instructions for analyzing the profiler output."""
+    print("\n" + "=" * 60)
+    print("ANALYSIS INSTRUCTIONS")
+    print("=" * 60)
+    print(f"📊 Profile data saved to: {profile_path}")
+    print("\n🔍 To analyze the profile interactively:")
+    print("1. Install snakeviz: pip install snakeviz")
+    print(f'2. Run: snakeviz "{profile_path}"')
+    print("3. If on remote server, use SSH tunneling:")
+    print("   ssh -N -L 8080:localhost:8080 your_username@your_server")
+    print("4. Open http://127.0.0.1:8080 in your local browser")
+    print("=" * 60)
+
+def signal_handler(sig, frame, profiler, output_path):
+    """Signal handler to save profiler data before exiting."""
+    print(f"Signal {sig} received. Saving profiler data...")
+    if profiler:
+        profiler.disable()
+        try:
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            profiler.dump_stats(str(output_path))
+            print(f"Profiler data saved to: {output_path}")
+            print_profiler_instructions(output_path)
+        except Exception as e:
+            print(f"Error saving profiler data: {e}", file=sys.stderr)
+    sys.exit(0)
+
 def main():
     """
     Interactive command line tool main function.
@@ -467,64 +499,79 @@ def main():
     parser.add_argument("--no-wandb", action="store_true", help="Disable W&B tracking.")
     parser.add_argument("--resume", action="store_true", help="Resume training from latest checkpoint.")
     parser.add_argument("--skip-feature-engineering", action="store_true", help="Force skipping of the feature engineering step.")
+    parser.add_argument("--profile", action="store_true", help="Enable cProfile for this run.")
     args = parser.parse_args()
 
-    if args.run_folder:
-        # --- NON-INTERACTIVE MODE ---
-        print("Running in non-interactive mode for sweep/automation.")
-        run_pipeline(
-            run_folder_name=args.run_folder,
-            use_wandb=not args.no_wandb,
-            resume=args.resume,
-            skip_feature_engineering=args.skip_feature_engineering
-        )
-        return
-    
-    # Interactive mode arguments (fall through)
-    print("🚀 Household Battery RL Training Pipeline")
-    print("=========================================")
-    
-    # Start B2 sync and wait for completion
-    sync_handler = start_b2_sync_and_wait()
-    
-    try:
-        # Get available runs
-        runs = get_available_runs()
+    profiler = None
+    if args.profile:
+        print("--- PROFILING ENABLED for start_run.py ---")
+        profiler = cProfile.Profile()
         
-        if not runs:
-            print("❌ No runs found after B2 sync. Please check your B2 configuration.")
-            return
-        
-        # Display available runs
-        display_available_runs(runs)
-        
-        # Get user selection
-        run_folder_name, use_wandb, resume = get_user_choice(runs)
-        
-        # Download results for the selected run
-        print(f"\n📥 Downloading results for {run_folder_name}...")
-        success = sync_handler.download_results_for_run(run_folder_name)
-        
-        if success:
-            print("✅ Results download completed!")
+        if args.run_folder:
+            # Define profile output path within the run's results directory
+            run_folder_path = Path.cwd() / "runs" / args.run_folder
+            profile_output_path = run_folder_path / "results" / "performance_profile.prof"
+            
+            # Setup signal handler to save profile on interrupt
+            def create_signal_handler(profiler, output_path):
+                def handler(sig, frame):
+                    signal_handler(sig, frame, profiler, output_path)
+                return handler
+            
+            handler = create_signal_handler(profiler, profile_output_path)
+            signal.signal(signal.SIGINT, handler)
+            signal.signal(signal.SIGTERM, handler)
         else:
-            print("⚠️  Results download failed or no results found, continuing anyway...")
-        
-        # Execute the pipeline
-        print(f"\n🔥 Starting pipeline execution for {run_folder_name}")
-        run_pipeline(use_wandb=use_wandb, run_folder_name=run_folder_name, resume=resume)
-        
-        print("\n✅ All pipeline steps completed successfully!")
-        
-    except KeyboardInterrupt:
-        print("\n\n❌ Pipeline interrupted by user.")
-    except Exception as e:
-        print(f"\n❌ Pipeline failed: {e}")
-        raise
+            print("Warning: Profiling in interactive mode does not support saving on interrupt.")
+
+    try:
+        if profiler:
+            profiler.enable()
+
+        if args.run_folder:
+            # Non-interactive mode (used by sweeps)
+            run_pipeline(
+                run_folder_name=args.run_folder,
+                use_wandb=not args.no_wandb,
+                resume=args.resume,
+                skip_feature_engineering=args.skip_feature_engineering
+            )
+        else:
+            # Interactive mode
+            print("🚀 Household Battery RL Training Pipeline")
+            print("=========================================")
+            sync_handler = start_b2_sync_and_wait()
+            try:
+                available_runs = get_available_runs()
+                display_available_runs(available_runs)
+                run_folder_name, use_wandb, resume = get_user_choice(available_runs)
+                run_pipeline(run_folder_name, use_wandb, resume)
+            except KeyboardInterrupt:
+                print("\nOperation cancelled by user.")
+            except Exception as e:
+                print(f"\nAn error occurred: {e}")
+            finally:
+                sync_handler.stop_sync()
+    
     finally:
-        # Stop B2 sync
-        print("\n🛑 Stopping B2 synchronization...")
-        sync_handler.stop_sync()
+        if profiler:
+            profiler.disable()
+            if args.run_folder:
+                # This is the same path as in the signal handler.
+                run_folder_path = Path.cwd() / "runs" / args.run_folder
+                profile_output_path = run_folder_path / "results" / "performance_profile.prof"
+                profile_output_path.parent.mkdir(parents=True, exist_ok=True)
+                
+                print(f"--- SAVING PROFILER STATS (NORMAL EXIT) to {profile_output_path} ---")
+                profiler.dump_stats(str(profile_output_path))
+                
+                # Print stats to console
+                ps = pstats.Stats(str(profile_output_path)).sort_stats('cumulative')
+                print("=" * 60)
+                print(f"TOP 30 PROFILED FUNCTIONS for {args.run_folder}")
+                print("=" * 60)
+                ps.print_stats(30)
+                print_profiler_instructions(profile_output_path)
 
 if __name__ == "__main__":
     main()

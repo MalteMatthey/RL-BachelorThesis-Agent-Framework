@@ -10,6 +10,7 @@ import wandb.apis.public as public_api
 from wandb.sdk import wandb_run
 from pathlib import Path
 from typing import List, Dict, Any
+import signal
 
 logger = logging.getLogger(__name__)
 
@@ -21,12 +22,13 @@ METRIC_TO_MONITOR = "eval/normalized_score_current"  # Default metric for Hyperb
 
 class BaseExecutor:
     """Abstract base class for sweep trial execution strategies."""
-    def __init__(self, aggregator_run: wandb_run.Run, fold_dirs: List[Path], group_name: str, sweep_config: Dict[str, Any]):
+    def __init__(self, aggregator_run: wandb_run.Run, fold_dirs: List[Path], group_name: str, sweep_config: Dict[str, Any], profile: bool = False):
         self.aggregator_run = aggregator_run
         self.fold_dirs = fold_dirs
         self.group_name = group_name
         self.sweep_config = sweep_config
         self.num_folds = len(fold_dirs)
+        self.profile = profile
 
     def execute(self):
         """
@@ -42,6 +44,32 @@ class BaseExecutor:
 
 class SequentialExecutor(BaseExecutor):
     """Executes folds one by one and aggregates the final score at the end."""
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        logger.info("SequentialExecutor initialized.")
+        self.stderr_files = {}
+
+    def _get_crash_details(self, run_name: str, max_lines: int = 10) -> str:
+        """Get the last few lines of stderr from a crashed process for debugging."""
+        try:
+            stderr_path = self.stderr_files.get(run_name)
+            if not stderr_path or not stderr_path.exists():
+                return "No stderr log available"
+            
+            with open(stderr_path, 'r') as f:
+                lines = f.readlines()
+                if not lines:
+                    return "Empty stderr log"
+                
+                # Get last few lines, removing empty lines
+                relevant_lines = [line.strip() for line in lines[-max_lines:] if line.strip()]
+                if not relevant_lines:
+                    return "No error output in stderr"
+                
+                return " | ".join(relevant_lines)
+        except Exception as e:
+            return f"Error reading stderr: {e}"
+
     def execute(self):
         logger.info("--- Starting Sequential Fold Execution ---")
         fold_scores = []
@@ -55,8 +83,25 @@ class SequentialExecutor(BaseExecutor):
                     process_env["WANDB_JOB_TYPE"] = f"fold_{fold_dir.name[-1]}"
                     process_env.pop("WANDB_RUN_ID", None)
 
+                    # Base command to run the training script for a fold
+                    base_command = [
+                        sys.executable, 
+                        str(Path(__file__).resolve().parents[1] / 'start_run.py'),
+                        '--run-folder',
+                        str(fold_dir.relative_to(Path.cwd() / 'runs')),
+                    ]
+                    
+                    # Add profiling flag if enabled
+                    if self.profile:
+                        base_command.append('--profile')
+
+                    # Disable wandb for fold runs if configured
+                    if self.sweep_config.get("disable_wandb", False):
+                        logger.info("Wandb logging is disabled for this sweep. Adding --disable-wandb flag.")
+                        base_command.append("--disable-wandb")
+
                     process = subprocess.run(
-                        [sys.executable, "start_run.py", "--run-folder", str(fold_dir), "--skip-feature-engineering"],
+                        base_command,
                         env=process_env, capture_output=True, text=True, check=True
                     )
 
@@ -177,12 +222,27 @@ class HyperbandExecutor(BaseExecutor):
             stderr_log_path = fold_dir / f"{run_name}_stderr.log"
             self.stderr_files[run_name] = stderr_log_path
             
+            # Build command with optional profiling flag
+            command = [sys.executable, str(Path(__file__).resolve().parents[1] / 'start_run.py'), "--run-folder", str(fold_dir), "--skip-feature-engineering"]
+            if self.profile:
+                command.append("--profile")
+            
             with open(stderr_log_path, 'w') as stderr_file:
+                # On Unix-like systems, start the process in a new session
+                # to become the leader of a new process group. This allows
+                # sending signals to the entire group, including subprocesses
+                # spawned by the child (e.g., by RL libraries).
+                # On Windows, we use CREATE_NEW_PROCESS_GROUP for a similar effect.
+                preexec_fn = os.setsid if sys.platform != "win32" else None
+                creation_flags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
+                
                 p = subprocess.Popen(
-                    [sys.executable, "start_run.py", "--run-folder", str(fold_dir), "--skip-feature-engineering"],
+                    command,
                     env=process_env,
                     stdout=subprocess.DEVNULL,
-                    stderr=stderr_file
+                    stderr=stderr_file,
+                    preexec_fn=preexec_fn,
+                    creationflags=creation_flags
                 )
                 self.processes[run_name] = p
                 logger.info(f"Launched process {p.pid} for {run_name}, stderr logged to {stderr_log_path}")
@@ -219,17 +279,35 @@ class HyperbandExecutor(BaseExecutor):
         return False
 
     def _cleanup_processes(self):
-        """Forcefully terminates all child fold processes."""
+        """Forcefully terminates all child fold processes and their subprocesses."""
         logger.info("Cleaning up child fold processes...")
         for run_name, p in self.processes.items():
             if p.poll() is None:
-                logger.warning(f"Process for {run_name} (PID: {p.pid}) is still running. Terminating.")
+                logger.warning(f"Process for {run_name} (PID: {p.pid}) is still running. Terminating group.")
                 try:
-                    p.terminate()
-                    p.wait(timeout=10)
+                    # On Unix, send SIGTERM to the entire process group.
+                    # On Windows, send CTRL_C_EVENT to the process group, which is
+                    # handled by the child's SIGINT handler.
+                    if sys.platform != "win32":
+                        os.killpg(os.getpgid(p.pid), signal.SIGTERM)
+                    else:
+                        # On Windows, use taskkill to terminate the entire process tree.
+                        # This sends a CTRL+C signal to the process, allowing it to shut down gracefully.
+                        # The /T flag ensures child processes are also terminated.
+                        subprocess.run(f"taskkill /PID {p.pid} /T", check=False, capture_output=True)
+                    
+                    # Wait for a longer period to allow graceful shutdown and profile saving
+                    p.wait(timeout=30) 
                 except subprocess.TimeoutExpired:
-                    logger.error(f"Process {p.pid} did not terminate gracefully. Sending SIGKILL.")
-                    p.kill()
+                    logger.error(f"Process group for {p.pid} did not terminate gracefully. Sending SIGKILL.")
+                    if sys.platform != "win32":
+                        os.killpg(os.getpgid(p.pid), signal.SIGKILL)
+                    else:
+                        # Force kill the process tree if graceful shutdown fails.
+                        # The /F flag forcefully terminates the process.
+                        subprocess.run(f"taskkill /F /PID {p.pid} /T", check=False, capture_output=True)
+                except ProcessLookupError:
+                    logger.info(f"Process {p.pid} for {run_name} already terminated.")
                 except Exception as e:
                     logger.error(f"Error during cleanup of process {p.pid}: {e}")
         logger.info("Cleanup complete.")
