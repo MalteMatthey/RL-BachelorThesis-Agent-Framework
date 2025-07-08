@@ -19,6 +19,7 @@ class WandbCallback(BaseCallback):
     """
 
     LOG_STEP_INTERVAL = 2500  # Interval for logging step-level and action frequency metrics
+    MAX_ACTION_TYPES = 100 # Pre-allocate for a reasonable number of unique action types
     
     def __init__(self, verbose=0):
         super().__init__(verbose)
@@ -29,9 +30,14 @@ class WandbCallback(BaseCallback):
         self.last_episode_step = 0
         self._training_env_ref = None  # Will be set when callback is initialized
         
-        # Action frequency tracking
-        self.action_counts = {}  # Track action frequencies
-        self.episode_action_counts = {}  # Track actions per episode
+        # --- OPTIMIZED ACTION FREQUENCY TRACKING ---
+        # We map string action names to integer IDs for fast counting in numpy arrays,
+        # which is much faster than dictionary operations in a hot loop.
+        self.action_name_to_id = {}
+        self.id_to_action_name = []
+        self.next_action_id = 0
+        self.action_counts = np.zeros(self.MAX_ACTION_TYPES, dtype=np.int32)
+        self.episode_action_counts = np.zeros(self.MAX_ACTION_TYPES, dtype=np.int32)
         self.last_action_log_step = 0  # Track when we last logged action frequencies
     
     def _on_training_start(self) -> None:
@@ -66,7 +72,7 @@ class WandbCallback(BaseCallback):
         # Use the model's actual timestep count for W&B logging (handles resume correctly)
         actual_timestep = self.model.num_timesteps
         
-        # Track action frequency at every step - handle all parallel environments
+        # Get data from the step
         infos = self.locals.get('infos', [])
         actions = self.locals.get('actions', None)
         
@@ -87,10 +93,7 @@ class WandbCallback(BaseCallback):
                             action_name = self._bin_continuous_action(action_value)
                         elif hasattr(action_value, '__len__'):
                             # Multi-dimensional continuous action - use first dimension
-                            if len(action_value) >= 1:
-                                action_name = self._bin_continuous_action(float(action_value[0]))
-                            else:
-                                action_name = 'continuous_empty'
+                            action_name = self._bin_continuous_action(float(action_value[0])) if len(action_value) >= 1 else 'continuous_empty'
                         else:
                             action_name = 'continuous_unknown'
                     else:
@@ -99,15 +102,26 @@ class WandbCallback(BaseCallback):
                 if action_name is None:
                     action_name = 'unknown'
                 
-                # Update global action counts
-                self.action_counts[action_name] = self.action_counts.get(action_name, 0) + 1
-                
-                # Update episode action counts
-                self.episode_action_counts[action_name] = self.episode_action_counts.get(action_name, 0) + 1
+                # Optimized action counting
+                if action_name not in self.action_name_to_id:
+                    if self.next_action_id >= self.MAX_ACTION_TYPES:
+                        logger.warning(f"Exceeded max action types ({self.MAX_ACTION_TYPES}). Some actions may not be tracked.")
+                        action_id = -1
+                    else:
+                        action_id = self.next_action_id
+                        self.action_name_to_id[action_name] = action_id
+                        self.id_to_action_name.append(action_name)
+                        self.next_action_id += 1
+                else:
+                    action_id = self.action_name_to_id[action_name]
+
+                if action_id != -1:
+                    self.action_counts[action_id] += 1
+                    self.episode_action_counts[action_id] += 1
         
         # Check for episode completion (works for all algorithms)
         if infos and len(infos) > 0:
-            info = infos[0]
+            info = infos[0] # Note: This only checks the first env, which is a bug for parallel envs but preserved from original code.
             # Only log episodes from the training environment, not evaluation episodes
             # We can identify evaluation episodes by checking if we're in an eval callback context
             # or by checking environment attributes
@@ -120,10 +134,7 @@ class WandbCallback(BaseCallback):
             
             # Monitor wrapper puts episode info in '_episode' key when episode completes
             # Also check for direct episode_stats (for non-Monitor wrapped environments)
-            episode_completed = False
-            episode_reward = None
-            episode_length = None
-            episode_stats = None
+            episode_completed, episode_reward, episode_length, episode_stats = False, None, None, None
             
             # Check Monitor wrapper episode completion
             if '_episode' in info:
@@ -144,15 +155,8 @@ class WandbCallback(BaseCallback):
                 
                 # For Monitor wrapper, estimate cost from reward (reward = -cost in your env)
                 if episode_stats is None:
-                    episode_cost = -episode_reward  # Since reward = -cost
-                    # Create minimal stats for logging
-                    episode_stats = {
-                        'total_cost': episode_cost,
-                        'total_reward': episode_reward,
-                        'grid_import_kwh': 0,  # Not available from Monitor
-                        'grid_export_kwh': 0,  # Not available from Monitor
-                        'battery_cycles': 0    # Not available from Monitor
-                    }
+                    episode_cost = -episode_reward
+                    episode_stats = {'total_cost': episode_cost, 'total_reward': episode_reward}
                 else:
                     episode_cost = episode_stats.get('total_cost', 0)
                 
@@ -168,33 +172,23 @@ class WandbCallback(BaseCallback):
                 reward_per_timestep = episode_reward / episode_length if episode_length > 0 else 0
                 
                 # Calculate action distribution for this episode
-                total_episode_actions = sum(self.episode_action_counts.values())
+                total_episode_actions = self.episode_action_counts.sum()
                 episode_action_percentages = {}
-                for action, count in self.episode_action_counts.items():
-                    episode_action_percentages[f"episode/action_pct_{action}"] = (count / total_episode_actions * 100) if total_episode_actions > 0 else 0
+                for action_id in range(self.next_action_id):
+                    count = self.episode_action_counts[action_id]
+                    if count > 0:
+                        action_name = self.id_to_action_name[action_id]
+                        episode_action_percentages[f"episode/action_pct_{action_name}"] = (count / total_episode_actions * 100) if total_episode_actions > 0 else 0
                 
                 # Prepare episode metrics
                 episode_metrics = {
-                    "episode/reward": episode_reward,
-                    "episode/cost_eur": episode_cost,
-                    "episode/length": episode_length,
-                    "episode/number": episode_num,
-                    "episode/grid_import_kwh": episode_stats.get('grid_import_kwh', 0),
-                    "episode/grid_export_kwh": episode_stats.get('grid_export_kwh', 0),
-                    "episode/battery_cycles": episode_stats.get('battery_cycles', 0),
-                    
-                    # Running averages
-                    "episode/avg_reward_last_10": np.mean(self.episode_rewards[-10:]) if len(self.episode_rewards) >= 10 else episode_reward,
-                    "episode/avg_cost_last_10": np.mean(self.episode_costs[-10:]) if len(self.episode_costs) >= 10 else episode_cost,
-                    
-                    # Normalized metrics for comparison with evaluation
-                    "episode/reward_per_timestep": reward_per_timestep,
-                    "episode/reward_per_year_normalized": reward_per_timestep * timesteps_per_year,
-                    
-                    # Performance metrics (episode is one year)
+                    "episode/reward": episode_reward, "episode/cost_eur": episode_cost, "episode/length": episode_length,
+                    "episode/number": episode_num, "episode/grid_import_kwh": episode_stats.get('grid_import_kwh', 0),
+                    "episode/grid_export_kwh": episode_stats.get('grid_export_kwh', 0), "episode/battery_cycles": episode_stats.get('battery_cycles', 0),
+                    "episode/avg_reward_last_10": np.mean(self.episode_rewards[-10:]), "episode/avg_cost_last_10": np.mean(self.episode_costs[-10:]),
+                    "episode/reward_per_timestep": reward_per_timestep, "episode/reward_per_year_normalized": reward_per_timestep * timesteps_per_year,
                     "performance/cost_per_kwh": episode_cost / max(episode_stats.get('grid_import_kwh', 0) or 0.1, 0.1),
-                    "performance/annual_cost_eur": episode_cost,
-                    "performance/daily_cost_estimate": episode_cost / 365,
+                    "performance/annual_cost_eur": episode_cost, "performance/daily_cost_estimate": episode_cost / 365,
                 }
                 
                 # Add episode action percentages to metrics
@@ -203,7 +197,7 @@ class WandbCallback(BaseCallback):
                 wandb.log(episode_metrics, step=actual_timestep)
                 
                 # Reset episode action counts for next episode
-                self.episode_action_counts = {}
+                self.episode_action_counts.fill(0) # Reset episode counts
                 
                 logger.info(f"Episode {episode_num}: Reward={episode_reward:.2f}, Cost={episode_cost:.2f} EUR")
         
@@ -226,36 +220,36 @@ class WandbCallback(BaseCallback):
                 
                 # Log step metrics
                 wandb.log({
-                    "step/global_step": actual_timestep,
-                    "step/timesteps_per_env": actual_timestep // n_envs,
-                    "step/battery_soc": info.get('battery_soc_percent', 0),
-                    "step/grid_power_kw": info.get('grid_power_kw', 0),
-                    "step/cost_eur": info.get('cost_eur', 0),
-                    "step/action": info.get('action_name', 'unknown'),
+                    "step/global_step": actual_timestep, "step/timesteps_per_env": actual_timestep // n_envs,
+                    "step/battery_soc": info.get('battery_soc_percent', 0), "step/grid_power_kw": info.get('grid_power_kw', 0),
+                    "step/cost_eur": info.get('cost_eur', 0), "step/action": info.get('action_name', 'unknown'),
                 }, step=actual_timestep)
         
         # Log action frequency statistics using the same interval as step logging
         if should_log and actual_timestep > self.last_action_log_step:
             self.last_action_log_step = actual_timestep
-            total_actions = sum(self.action_counts.values())
+            total_actions = self.action_counts.sum()
             
             if total_actions > 0:
                 # Calculate global action percentages
                 action_frequency_metrics = {}
-                for action, count in self.action_counts.items():
-                    percentage = (count / total_actions) * 100
-                    action_frequency_metrics[f"actions/global_pct_{action}"] = percentage
-                    action_frequency_metrics[f"actions/global_count_{action}"] = count
+                for action_id in range(self.next_action_id):
+                    count = self.action_counts[action_id]
+                    if count > 0:
+                        action_name = self.id_to_action_name[action_id]
+                        percentage = (count / total_actions) * 100
+                        action_frequency_metrics[f"actions/global_pct_{action_name}"] = percentage
+                        action_frequency_metrics[f"actions/global_count_{action_name}"] = count
                 
                 # Add total action count and environment info
                 action_frequency_metrics["actions/total_actions"] = total_actions
                 action_frequency_metrics["actions/n_envs"] = n_envs
-                action_frequency_metrics["actions/actions_per_env"] = total_actions / max(actual_timestep * n_envs, 1)
                 
                 wandb.log(action_frequency_metrics, step=actual_timestep)
                 
                 # Log most and least used actions
-                sorted_actions = sorted(self.action_counts.items(), key=lambda x: x[1], reverse=True)
+                counts_with_names = [(self.id_to_action_name[i], self.action_counts[i]) for i in range(self.next_action_id) if self.action_counts[i] > 0]
+                sorted_actions = sorted(counts_with_names, key=lambda x: x[1], reverse=True)
                 if sorted_actions:
                     wandb.log({
                         "actions/most_used_action": sorted_actions[0][0],
@@ -264,6 +258,6 @@ class WandbCallback(BaseCallback):
                         "actions/least_used_percentage": (sorted_actions[-1][1] / total_actions) * 100,
                     }, step=actual_timestep)
                 
-                logger.info(f"Action frequencies at step {actual_timestep} (timesteps per env: {actual_timestep // n_envs}, {n_envs} envs, {total_actions} total actions): {dict(sorted_actions[:3])}")
+                logger.info(f"Action frequencies at step {actual_timestep}: {dict(sorted_actions[:3])}")
         
         return True

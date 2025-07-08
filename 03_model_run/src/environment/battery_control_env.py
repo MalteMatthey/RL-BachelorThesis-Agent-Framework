@@ -131,6 +131,9 @@ class BatteryControlEnv(gym.Env):
             dtype=np.float32
         )
         
+        # Pre-allocate a buffer for observations to avoid new array creation on every step.
+        self.observation_buffer = np.zeros(self.observation_space.shape, dtype=np.float32)
+        
         # Store feature names for reference
         self.feature_names = feature_names + ['battery_soc_percent']
         # Episode statistics
@@ -154,10 +157,10 @@ class BatteryControlEnv(gym.Env):
 
     def _get_observation(self) -> np.ndarray:
         """
-        Get current observation state.
+        Get current observation state by updating a pre-allocated buffer and returning a copy.
         
         Returns:
-            Numpy array with current observation features + battery SOC (excluding required_ features)
+            A copy of the numpy array with current observation features + battery SOC
         """
         if self.current_step >= len(self.data_source):
             # Return last available observation if we're at the end
@@ -165,13 +168,13 @@ class BatteryControlEnv(gym.Env):
         else:
             features = self.data_source.get_observation_timestep_array(self.current_step)
         
-        # Add battery SOC as last feature
-        battery_soc = self.battery.get_soc_percent()
+        # Update the buffer in-place. This is still very fast.
+        self.observation_buffer[:-1] = features
+        self.observation_buffer[-1] = self.battery.get_soc_percent()
         
-        # Combine features and battery state
-        observation = np.append(features, battery_soc).astype(np.float32)
-        
-        return observation
+        # Return a COPY of the buffer. This is the critical fix.
+        # .copy() is highly optimized and prevents the pass-by-reference bug.
+        return self.observation_buffer.copy()
     
     def _calculate_reward(
         self,
