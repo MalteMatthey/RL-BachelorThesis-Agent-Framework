@@ -37,6 +37,8 @@ export WANDB_API_KEY="YOUR_API_KEY_HERE"
 # Update this path to match your environment.
 VENV_PATH="~/my-rl-env/bin/activate"
 
+pip install -r requirements.txt
+
 #==============================================================================
 # Job Execution
 #==============================================================================

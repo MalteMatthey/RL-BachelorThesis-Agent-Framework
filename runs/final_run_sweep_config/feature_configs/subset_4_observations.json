@@ -1,0 +1,21 @@
+{
+    "feature_engineering_pipeline": [],
+    "raw_feature_selection": [
+        "obs_temp",
+        "obs_tempmin",
+        "obs_tempmax",
+        "obs_feelslike",
+        "obs_humidity",
+        "obs_dew",
+        "obs_precip",
+        "obs_precipprob",
+        "obs_cloudcover",
+        "obs_solarradiation",
+        "obs_solarenergy",
+        "obs_uvindex",
+        "obs_severerisk",
+        "obs_windspeed",
+        "obs_winddir",
+        "obs_pressure"
+    ]
+}

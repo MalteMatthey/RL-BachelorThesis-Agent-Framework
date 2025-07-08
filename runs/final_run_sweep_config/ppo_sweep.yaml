@@ -1,0 +1,160 @@
+program: sweeps_coordinator/run_sweep.py
+method: bayes
+metric:
+  name: live_avg_score
+  goal: maximize
+early_terminate:
+  type: hyperband
+  s: 3          # Controls the number of brackets.
+  eta: 3        # Controls the reduction factor.
+  # min_iter and max_iter count the count of logged training steps, not their value. Multiply by eval_freq to get real steps.
+  # Only use max_iter OR min_iter, never both.
+  # min_iter: 10  # Minimum number of iterations before considering early stopping.
+
+  # brackets will be calculated like this: 
+  # Bracket 1: floor(max_iter / (eta ** s))
+  # Bracket 2: floor(max_iter / (eta ** s-1))
+  # ...
+  # Bracket n: floor(max_iter / (eta ** 1))
+  min_iter: 106  # Minimum number of iterations before considering early stopping.
+  # max_iter: 1000 # Maximum number of iterations steps for the sweep.
+  strict: true
+
+command:
+  - python
+  - ${program}
+  - --sweep_dir
+  - "runs/run_006_extended_sweep"
+  - ${args}
+
+parameters:
+  # ===================================================================
+  # Static Configuration (Fixed for all runs in this sweep)
+  # ===================================================================
+  data_folder_name:
+    value: "estonia2023_household_id_2_001"
+
+  # Test sets are defined here.
+  # The training/validation split is handled by the sweep coordinator script, likely using k-fold.
+  test_sets:
+    value:
+      - start: "2023-11-01T00:00:00Z"
+        end: "2023-11-30T23:59:59Z"
+
+  aggregator_early_stopping:   # Early stopping configuration for the aggregator run when using Hyperband. Can be safely removed when using aggregator stopping for early stopping.
+    value:
+      patience: 15             # Stop after 15 aggregated evals with no improvement
+      min_delta: 0.0           # Minimum change to be considered an improvement
+      min_evals: 106           # Wait for 106 aggregated evals before checking for early stopping (for worst case PPO config the first policy update is after 4096 n_steps * 256 n_envs = 1,048,576 steps)
+
+  training_params:
+    value:
+      n_envs: 256               # Number of parallel environments for training (the other values are adjusted accordingly, if higher than 1)
+      total_timesteps: 10000000 # Number of training steps
+      save_freq: 50000          # How often to save the model
+      eval_freq: 10000          # How often to run validation
+      # early_stopping:           # Early stopping per fold - can be safely removed, when using Hyperband and aggregator stopping for early stopping.
+      #   patience: 7             # Stop after 7 evals with no improvement
+      #   min_evals: 20           # Start checking for early stopping after 20 evals
+      verbose: 1                # Verbosity level for algorithm output
+
+  environment_params:
+    value:
+      episode_management:
+        mode: "random"         # 'random' or 'sequential' sampling of episode start points
+
+  # ===================================================================
+  # Hyperparameters to Tune (Optimized by the sweep agent)
+  # ===================================================================
+
+  # 1. Basic architecture decisions (Global)
+  # ========================================
+  policy_name:
+    value: ["MlpPolicy", "MlpLstmPolicy"]
+  algorithm:
+    values: [PPO]
+  episode_duration_steps:
+    values: [96, 672, 2880, 8640] # 96 = 1 day, 672 = 7 days, 2880 = 30 days, 8640 = 90 days
+  action_strategy:
+    values:
+      - "continuous"
+      - [ "idle", "charge_1/8", "charge_2/8", "charge_3/8", "charge_4/8", "charge_5/8", "charge_6/8", "charge_7/8", "charge_8/8", "discharge_1/8", "discharge_2/8", "discharge_3/8", "discharge_4/8", "discharge_5/8", "discharge_6/8", "discharge_7/8", "discharge_8/8", "charge_surplus", "discharge_to_load" ]
+      - [ "idle", "charge_surplus", "discharge_to_load" ]
+      - [ "idle", "charge_1/8", "charge_2/8", "charge_4/8", "charge_6/8", "charge_8/8", "discharge_1/8", "discharge_2/8", "discharge_4/8", "discharge_6/8", "discharge_8/8" ]
+
+  # 2. General Architectural and Feature Choices (Global)
+  # =====================================================
+  use_shared_network: # For Actor-Critic algos (PPO, SAC, TD3). Ignored by DQN.
+    values: [true, false]
+  activation_fn:
+    values: ['relu', 'leaky_relu', 'tanh']
+  standardize_features:
+    values: [true, false]
+  features_use_subset_1_market:
+    values: [true, false]
+  features_use_subset_2_weather:
+    values: [true, false]
+  features_use_subset_3_history:
+    values: [true, false]
+  features_use_subset_4_observations:
+    values: [true, false]
+  features_use_subset_5_comprehensive:
+    values: [true, false]
+  features_use_subset_6_time:
+    values: [true, false]
+
+  # 3. General RL Hyperparameters (Global)
+  # ======================================
+  # These parameters have optimal ranges that are often similar across algorithms.
+  learning_rate_schedule:
+    values: ['constant', 'linear']
+  gamma: # Discount factor
+    distribution: uniform
+    min: 0.95
+    max: 0.999
+  use_sde: # For PPO, SAC
+    values: [true, false]
+
+  # 4. LSTM-Specific Hyperparameters (for MlpLstmPolicy)
+  # These will be ignored if policy_name is "MlpPolicy"
+  lstm_hidden_size:
+    values: [64, 128, 256]
+  n_lstm_layers:
+    values: [1, 2]
+
+  # 5. PPO-specific hyperparameters
+  # ===============================
+  ppo_learning_rate:
+    distribution: log_uniform_values
+    min: 0.00005 # 5e-5
+    max: 0.001   # 1e-3 -- PPO can often handle a wider range of learning rates.
+  ppo_net_arch_layers:
+    values: [2, 3]
+  ppo_net_arch_size:
+    values: [64, 128, 256]
+  ppo_n_steps:
+    values: [1024, 2048, 4096]
+  ppo_batch_size:
+    values: [64, 128, 256]
+  ppo_n_epochs:
+    values: [4, 10, 20]
+  ppo_clip_range:
+    distribution: uniform
+    min: 0.1
+    max: 0.3
+  ppo_gae_lambda:
+    distribution: uniform
+    min: 0.9
+    max: 0.99
+  ppo_ent_coef:
+    distribution: log_uniform_values
+    min: 0.00000001
+    max: 0.01
+  ppo_vf_coef:
+    distribution: uniform
+    min: 0.25
+    max: 0.75
+  ppo_max_grad_norm:
+    distribution: uniform
+    min: 0.1
+    max: 5.0

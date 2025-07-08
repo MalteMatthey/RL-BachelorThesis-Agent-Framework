@@ -1,0 +1,41 @@
+{
+    "//": "BASE CONFIG (REVISED): A sound minimal set including the CURRENT system state.",
+    "feature_engineering_pipeline": [
+        { "name": "DayAheadPricesExpander", "params": {} },
+        { "name": "ForecastExpander", "params": {} },
+        {
+            "name": "TimeFeatures",
+            "params": {
+                "features": [ "hour_sin", "hour_cos" ]
+            }
+        },
+        {
+            "name": "AggregationFeatures",
+            "params": {
+                "features": {
+                    "forecast_h01_solarradiation": { "aggregations": { "sum": { "windows": [12] } } },
+                    "price_h00_calculated_price_eur_mwh": { "aggregations": { "mean": { "windows": [12] } } }
+                }
+            }
+        },
+        {
+            "name": "LagFeatures",
+            "params": {
+                "features": {
+                    "pv_generation_kwh": { "lags": [0.25] },
+                    "load_consumption_kwh": { "lags": [0.25, 24] }
+                }
+            }
+        },
+        {
+            "name": "OtherFeatures",
+            "params": {
+                "features": []
+            }
+        }
+    ],
+    "raw_feature_selection": [
+        "price_h00_calculated_price_eur_mwh",
+        "price_h00_calculated_feed_in_eur_mwh"
+    ]
+}

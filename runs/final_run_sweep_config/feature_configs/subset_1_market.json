@@ -1,0 +1,14 @@
+{
+    "feature_engineering_pipeline": [
+        {
+            "name": "AggregationFeatures",
+            "params": {
+                "features": {
+                    "price_h00_calculated_price_eur_mwh": { "aggregations": { "hours_to_min": { "windows": [12, 24] }, "std": { "windows": [24] } } },
+                    "price_h00_calculated_feed_in_eur_mwh": { "aggregations": { "hours_to_max": { "windows": [12, 24] } } }
+                }
+            }
+        }
+    ],
+    "raw_feature_selection": []
+}

@@ -1,0 +1,14 @@
+{
+    "feature_engineering_pipeline": [
+        {
+            "name": "LagFeatures",
+            "params": {
+                "features": {
+                    "pv_generation_kwh": { "lags": [1, 2, 168] },
+                    "load_consumption_kwh": { "lags": [1, 2, 168] }
+                }
+            }
+        }
+    ],
+    "raw_feature_selection": []
+}

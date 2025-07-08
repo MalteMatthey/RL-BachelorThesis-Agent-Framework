@@ -1,0 +1,18 @@
+{
+    "feature_engineering_pipeline": [
+        {
+            "name": "AggregationFeatures",
+            "params": {
+                "features": {
+                    "obs_cloudcover": { "aggregations": { "mean": { "windows": [6] } } },
+                    "obs_temp": { "aggregations": { "mean": { "windows": [24] } } },
+                    "obs_solarradiation": { "aggregations": { "sum": { "windows": [24, 48] } } }
+                }
+            }
+        }
+    ],
+    "raw_feature_selection": [
+        "forecast_h01_cloudcover",
+        "forecast_h01_temp"
+    ]
+}
