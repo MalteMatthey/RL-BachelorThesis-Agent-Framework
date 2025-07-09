@@ -66,15 +66,18 @@ class ExperimentTracker:
         self.run.log_artifact(artifact)
         
     def log_metrics(self, metrics: Dict, step: Optional[int] = None):
-        """Log metrics to W&B."""
+        """Log metrics to W&B without committing (for batched logging)."""
         if not self.use_wandb or not self.run:
             return
         
-        wandb.log(metrics, step=step)
+        # Use log without commit for general experiment metrics
+        wandb.log(metrics, step=step, commit=False)
 
     def finish(self, exit_code: int = 0):
         """Finish the W&B run."""
         if self.use_wandb and self.run and not self._is_finished:
+            # Commit any pending logs before finishing
+            wandb.log({}, commit=True)
             self.run.finish(exit_code=exit_code)
             self._is_finished = True
 
