@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 # --- CONSTANTS ---
 FAILED_RUN_PENALTY = -3000.0
-API_POLLING_INTERVAL = 20  # seconds
+API_POLLING_INTERVAL = 60  # seconds - Increased to reduce API pressure
 STALLED_RUN_TIMEOUT = 1800 # seconds (30 minutes)
 METRIC_TO_MONITOR = "eval/normalized_score_current"  # Default metric for Hyperband
 
@@ -420,22 +420,30 @@ class HyperbandExecutor(BaseExecutor):
                         mean_scores = aligned_df.mean(axis=1)
                         std_scores = aligned_df.std(axis=1)
 
-                        # Log any new steps that have been aggregated
+                        # Log any new steps that have been aggregated in batches
+                        new_steps_to_log = []
                         for step, avg_score in mean_scores.items():
                             if step not in monitored_steps:
                                 if avg_score > best_avg_score:
                                     best_avg_score = avg_score
                                 std_score = std_scores.get(step, 0.0)
-                                # Log aggregated metrics against the custom training step
-                                self.aggregator_run.log({
+                                
+                                # Collect step data for batch logging
+                                new_steps_to_log.append({
                                     "live_avg_score": avg_score,
                                     "live_std_score": std_score,
                                     "best_avg_score": best_avg_score,
-                                    self.step_metric: int(step) # Use the custom step metric here
-                                }, commit=True)
+                                    self.step_metric: int(step)
+                                })
                                 
                                 monitored_steps.add(step)
                                 new_steps_logged = True
+                        
+                        # Batch log all new steps - log all but the last with commit=False
+                        if new_steps_to_log:
+                            for i, step_data in enumerate(new_steps_to_log):
+                                is_last_step = i == len(new_steps_to_log) - 1
+                                self.aggregator_run.log(step_data, commit=is_last_step)
                     
                                 # Early Stopping Check
                                 if self.es_enabled:
