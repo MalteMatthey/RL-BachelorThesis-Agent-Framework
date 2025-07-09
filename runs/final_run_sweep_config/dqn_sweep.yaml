@@ -16,7 +16,7 @@ early_terminate:
   # Bracket 2: floor(max_iter / (eta ** s-1))
   # ...
   # Bracket n: floor(max_iter / (eta ** 1))
-  min_iter: 106  # Minimum number of iterations before considering early stopping.
+  min_iter: 50  # Minimum number of iterations before considering early stopping.
   # max_iter: 1000 # Maximum number of iterations steps for the sweep.
   strict: true
 
@@ -43,16 +43,16 @@ parameters:
 
   aggregator_early_stopping:   # Early stopping configuration for the aggregator run when using Hyperband. Can be safely removed when using aggregator stopping for early stopping.
     value:
-      patience: 15             # Stop after 15 aggregated evals with no improvement
+      patience: 10             # Stop after 10 aggregated evals with no improvement
       min_delta: 0.0           # Minimum change to be considered an improvement
-      min_evals: 106           # Wait for 106 aggregated evals before checking for early stopping (for worst case PPO config the first policy update is after 4096 n_steps * 256 n_envs = 1,048,576 steps)
+      min_evals: 50            # Wait for 50 aggregated evals before checking for early stopping
 
   training_params:
     value:
-      n_envs: 256               # Number of parallel environments for training (the other values are adjusted accordingly, if higher than 1)
+      n_envs: 512               # Number of parallel environments for training (the other values are adjusted accordingly, if higher than 1)
       total_timesteps: 10000000 # Number of training steps
       save_freq: 50000          # How often to save the model
-      eval_freq: 10000          # How often to run validation
+      eval_freq: 15000          # How often to run validation
       # early_stopping:           # Early stopping per fold - can be safely removed, when using Hyperband and aggregator stopping for early stopping.
       #   patience: 7             # Stop after 7 evals with no improvement
       #   min_evals: 20           # Start checking for early stopping after 20 evals
@@ -72,20 +72,17 @@ parameters:
   policy_name:
     value: ["MlpPolicy"]
   algorithm:
-    values: [DQN, SAC, TD3]
+    values: [DQN]
   episode_duration_steps:
     values: [96, 672, 2880, 8640] # 96 = 1 day, 672 = 7 days, 2880 = 30 days, 8640 = 90 days
   action_strategy:
     values:
-      - "continuous"
       - [ "idle", "charge_1/8", "charge_2/8", "charge_3/8", "charge_4/8", "charge_5/8", "charge_6/8", "charge_7/8", "charge_8/8", "discharge_1/8", "discharge_2/8", "discharge_3/8", "discharge_4/8", "discharge_5/8", "discharge_6/8", "discharge_7/8", "discharge_8/8", "charge_surplus", "discharge_to_load" ]
       - [ "idle", "charge_surplus", "discharge_to_load" ]
       - [ "idle", "charge_1/8", "charge_2/8", "charge_4/8", "charge_6/8", "charge_8/8", "discharge_1/8", "discharge_2/8", "discharge_4/8", "discharge_6/8", "discharge_8/8" ]
 
   # 2. General Architectural and Feature Choices (Global)
   # =====================================================
-  use_shared_network: # For Actor-Critic algos (PPO, SAC, TD3). Ignored by DQN.
-    values: [true, false]
   activation_fn:
     values: ['relu', 'leaky_relu', 'tanh']
   standardize_features:
@@ -112,17 +109,8 @@ parameters:
     distribution: uniform
     min: 0.95
     max: 0.999
-  use_sde: # For PPO, SAC
-    values: [true, false]
 
-  # 4. LSTM-Specific Hyperparameters (for MlpLstmPolicy)
-  # These will be ignored if policy_name is "MlpPolicy"
-  lstm_hidden_size:
-    values: [64, 128, 256]
-  n_lstm_layers:
-    values: [1, 2]
-
-  # 5. DQN-specific hyperparameters
+  # 4. DQN-specific hyperparameters
   # ===============================
   dqn_learning_rate:
     distribution: log_uniform_values
@@ -141,59 +129,8 @@ parameters:
     min: 0.005
     max: 0.1
   dqn_target_update_interval:
-    values: [500, 1000, 2000, 5000]
+    values: [500, 1000, 2000, 5000, 10000]
   dqn_max_grad_norm:
     distribution: uniform
     min: 1.0
     max: 20.0
-
-  # 6. Off-Policy (SAC/TD3/DQN) shared hyperparameters
-  # ==================================================
-  off_policy_buffer_size:
-    values: [100000, 200000, 500000, 1000000]
-  off_policy_batch_size:
-    values: [128, 256, 512]
-  off_policy_tau: # For soft-updates in SAC and TD3
-    distribution: uniform
-    min: 0.005
-    max: 0.02
-  off_policy_train_freq:
-    values: [1, 4, 8]
-  off_policy_gradient_steps:
-    values: [1, 4, 8]
-  learning_starts:
-    values: [10000, 20000, 50000] # Start training after a certain number of steps to allow for initial exploration
-
-  # 7. SAC-specific hyperparameters
-  # ===============================
-  sac_learning_rate:
-    distribution: log_uniform_values
-    min: 0.00005 # 5e-5
-    max: 0.001   # 1e-3
-  sac_net_arch_layers:
-    values: [2, 3]
-  sac_net_arch_size:
-    values: [64, 128, 256]
-  sac_ent_coef:
-    values: ['auto', 0.001, 0.005, 0.01, 0.05]
-
-  # 8. TD3-specific hyperparameters
-  # ===============================
-  td3_learning_rate:
-    distribution: log_uniform_values
-    min: 0.00005 # 5e-5
-    max: 0.001   # 1e-3
-  td3_net_arch_layers:
-    values: [2, 3]
-  td3_net_arch_size:
-    values: [64, 128, 256]
-  td3_policy_delay:
-    values: [1, 2, 4]
-  td3_target_policy_noise:
-    distribution: uniform
-    min: 0.1
-    max: 0.3
-  td3_target_noise_clip:
-    distribution: uniform
-    min: 0.2
-    max: 0.6

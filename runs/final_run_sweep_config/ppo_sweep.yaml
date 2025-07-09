@@ -16,7 +16,7 @@ early_terminate:
   # Bracket 2: floor(max_iter / (eta ** s-1))
   # ...
   # Bracket n: floor(max_iter / (eta ** 1))
-  min_iter: 106  # Minimum number of iterations before considering early stopping.
+  min_iter: 50  # Minimum number of iterations before considering early stopping.
   # max_iter: 1000 # Maximum number of iterations steps for the sweep.
   strict: true
 
@@ -43,16 +43,16 @@ parameters:
 
   aggregator_early_stopping:   # Early stopping configuration for the aggregator run when using Hyperband. Can be safely removed when using aggregator stopping for early stopping.
     value:
-      patience: 15             # Stop after 15 aggregated evals with no improvement
+      patience: 10             # Stop after 10 aggregated evals with no improvement
       min_delta: 0.0           # Minimum change to be considered an improvement
-      min_evals: 106           # Wait for 106 aggregated evals before checking for early stopping (for worst case PPO config the first policy update is after 4096 n_steps * 256 n_envs = 1,048,576 steps)
+      min_evals: 50            # Wait for 50 aggregated evals before checking for early stopping (for worst case PPO config the first policy update is after 4096 n_steps * 16 n_envs = 65536 steps)
 
   training_params:
     value:
-      n_envs: 256               # Number of parallel environments for training (the other values are adjusted accordingly, if higher than 1)
+      n_envs: 16                # Number of parallel environments for training (the other values are adjusted accordingly, if higher than 1)
       total_timesteps: 10000000 # Number of training steps
       save_freq: 50000          # How often to save the model
-      eval_freq: 10000          # How often to run validation
+      eval_freq: 15000          # How often to run validation
       # early_stopping:           # Early stopping per fold - can be safely removed, when using Hyperband and aggregator stopping for early stopping.
       #   patience: 7             # Stop after 7 evals with no improvement
       #   min_evals: 20           # Start checking for early stopping after 20 evals
@@ -134,7 +134,7 @@ parameters:
     values: [64, 128, 256]
   ppo_n_steps:
     values: [1024, 2048, 4096]
-  ppo_batch_size:
+  ppo_batch_size: # Note, this must be divisible by ppo_n_steps * n_envs
     values: [64, 128, 256]
   ppo_n_epochs:
     values: [4, 10, 20]
