@@ -8,7 +8,7 @@ import torch
 import logging
 
 # --- Standard SB3 Imports ---
-from stable_baselines3 import DQN, PPO, A2C, SAC, TD3
+from stable_baselines3 import DQN, PPO, SAC, TD3
 from stable_baselines3.common.env_checker import check_env
 from stable_baselines3.common.vec_env import VecEnv, DummyVecEnv
 from stable_baselines3.common.env_util import make_vec_env
@@ -31,7 +31,6 @@ logger = logging.getLogger(__name__)
 ALGO_MAP = {
     'DQN': DQN,
     'PPO': PPO,
-    'A2C': A2C,
     'SAC': SAC,
     'TD3': TD3,
     # Add RecurrentPPO to the map for convenience, though we'll select it logically
