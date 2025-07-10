@@ -103,8 +103,8 @@ class WandbEvalCallback(EvalCallback):
                 if len(self.evaluations_successes) > 0 and len(self.evaluations_successes[-1]) > 0:
                     eval_metrics["eval/success_rate"] = float(np.mean(self.evaluations_successes[-1]))
                 
-                # Log to W&B with the current timestep
-                wandb.log(eval_metrics, step=self.num_timesteps)
+                # Log to W&B with commit=True (eval happens infrequently, so we can commit)
+                wandb.log(eval_metrics, step=self.num_timesteps, commit=True)
                 logger.info(f"Normalized score this eval: {current_normalized_score:.6f}, Best so far: {self.best_normalized_score:.6f}")
         
         return result

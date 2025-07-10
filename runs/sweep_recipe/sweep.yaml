@@ -159,7 +159,7 @@ parameters:
     values: [64, 128, 256]
   ppo_n_steps:
     values: [1024, 2048, 4096]
-  ppo_batch_size:
+  ppo_batch_size: # Note, this must be divisible by ppo_n_steps * n_envs
     values: [64, 128, 256]
   ppo_n_epochs:
     values: [4, 10, 20]

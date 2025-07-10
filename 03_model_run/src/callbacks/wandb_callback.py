@@ -20,6 +20,7 @@ class WandbCallback(BaseCallback):
 
     LOG_STEP_INTERVAL = 2500  # Interval for logging step-level and action frequency metrics
     MAX_ACTION_TYPES = 100 # Pre-allocate for a reasonable number of unique action types
+    COMMIT_EVERY_N_STEP_LOGS = 10  # Commit every N step log intervals (e.g., 10 * 2500 = every 25000 steps)
     
     def __init__(self, verbose=0):
         super().__init__(verbose)
@@ -29,6 +30,9 @@ class WandbCallback(BaseCallback):
         self.step_count = 0
         self.last_episode_step = 0
         self._training_env_ref = None  # Will be set when callback is initialized
+        
+        # Track step logs for commit timing
+        self.step_logs_since_commit = 0
         
         # --- OPTIMIZED ACTION FREQUENCY TRACKING ---
         # We map string action names to integer IDs for fast counting in numpy arrays,
@@ -43,6 +47,12 @@ class WandbCallback(BaseCallback):
     def _on_training_start(self) -> None:
         """Called when training starts - store reference to training environment."""
         self._training_env_ref = self.model.env
+    
+    def _on_training_end(self) -> None:
+        """Called when training ends - commit any remaining logs."""
+        logger.info("Training ended, committing any pending wandb logs...")
+        if wandb.run:
+            wandb.log({}, commit=True)  # Commit any pending logs
     
     def _bin_continuous_action(self, action_value):
         """
@@ -194,7 +204,9 @@ class WandbCallback(BaseCallback):
                 # Add episode action percentages to metrics
                 episode_metrics.update(episode_action_percentages)
                 
-                wandb.log(episode_metrics, step=actual_timestep)
+                # Always log episode metrics without committing (commit happens on step intervals)
+                if wandb.run:
+                    wandb.log(episode_metrics, step=actual_timestep, commit=False)
                 
                 # Reset episode action counts for next episode
                 self.episode_action_counts.fill(0) # Reset episode counts
@@ -218,17 +230,23 @@ class WandbCallback(BaseCallback):
             if infos and len(infos) > 0:
                 info = infos[0]
                 
-                # Log step metrics
-                wandb.log({
+                # Log step metrics without committing (will be committed with action frequency metrics)
+                step_metrics = {
                     "step/global_step": actual_timestep, "step/timesteps_per_env": actual_timestep // n_envs,
                     "step/battery_soc": info.get('battery_soc_percent', 0), "step/grid_power_kw": info.get('grid_power_kw', 0),
                     "step/cost_eur": info.get('cost_eur', 0), "step/action": info.get('action_name', 'unknown'),
-                }, step=actual_timestep)
+                }
+                if wandb.run:
+                    wandb.log(step_metrics, step=actual_timestep, commit=False)
         
         # Log action frequency statistics using the same interval as step logging
         if should_log and actual_timestep > self.last_action_log_step:
             self.last_action_log_step = actual_timestep
             total_actions = self.action_counts.sum()
+            
+            # Increment step log counter for commit timing
+            self.step_logs_since_commit += 1
+            should_commit = self.step_logs_since_commit >= self.COMMIT_EVERY_N_STEP_LOGS
             
             if total_actions > 0:
                 # Calculate global action percentages
@@ -245,19 +263,36 @@ class WandbCallback(BaseCallback):
                 action_frequency_metrics["actions/total_actions"] = total_actions
                 action_frequency_metrics["actions/n_envs"] = n_envs
                 
-                wandb.log(action_frequency_metrics, step=actual_timestep)
-                
                 # Log most and least used actions
                 counts_with_names = [(self.id_to_action_name[i], self.action_counts[i]) for i in range(self.next_action_id) if self.action_counts[i] > 0]
                 sorted_actions = sorted(counts_with_names, key=lambda x: x[1], reverse=True)
                 if sorted_actions:
-                    wandb.log({
+                    action_stats_metrics = {
                         "actions/most_used_action": sorted_actions[0][0],
                         "actions/most_used_percentage": (sorted_actions[0][1] / total_actions) * 100,
                         "actions/least_used_action": sorted_actions[-1][0],
                         "actions/least_used_percentage": (sorted_actions[-1][1] / total_actions) * 100,
-                    }, step=actual_timestep)
+                    }
+                    # Combine all action metrics
+                    action_frequency_metrics.update(action_stats_metrics)
+                
+                # Decide whether to commit or not
+                if should_commit:
+                    if wandb.run:
+                        wandb.log(action_frequency_metrics, step=actual_timestep, commit=True)
+                    self.step_logs_since_commit = 0  # Reset counter
+                    logger.debug(f"Committed step and action metrics at step {actual_timestep} (every {self.COMMIT_EVERY_N_STEP_LOGS * self.LOG_STEP_INTERVAL} steps)")
+                else:
+                    if wandb.run:
+                        wandb.log(action_frequency_metrics, step=actual_timestep, commit=False)
                 
                 logger.info(f"Action frequencies at step {actual_timestep}: {dict(sorted_actions[:3])}")
+            
+            elif should_commit:
+                # No action data but we should commit pending logs anyway
+                if wandb.run:
+                    wandb.log({}, commit=True)
+                self.step_logs_since_commit = 0
+                logger.debug(f"Committed pending logs at step {actual_timestep}")
         
         return True
