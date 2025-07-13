@@ -467,6 +467,7 @@ def main():
     parser.add_argument("--no-wandb", action="store_true", help="Disable W&B tracking.")
     parser.add_argument("--resume", action="store_true", help="Resume training from latest checkpoint.")
     parser.add_argument("--skip-feature-engineering", action="store_true", help="Force skipping of the feature engineering step.")
+    parser.add_argument("--continuous-sync", action="store_true", help="Only perform initial B2 sync without continuous syncing.")
     args = parser.parse_args()
 
     if args.run_folder:
@@ -485,7 +486,12 @@ def main():
     print("=========================================")
     
     # Start B2 sync and wait for completion
-    sync_handler = start_b2_sync_and_wait()
+    if args.continuous_sync:
+        print("Starting initial B2 synchronization...")
+        sync_handler = start_b2_sync_and_wait(initial_only=True)
+    else:
+        print("Starting continuous B2 synchronization...")
+        sync_handler = start_b2_sync_and_wait(initial_only=False)
     
     try:
         # Get available runs

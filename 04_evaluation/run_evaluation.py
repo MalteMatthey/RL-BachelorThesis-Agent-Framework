@@ -28,7 +28,7 @@ def main(run_folder: str, model_filename: str):
     Main function to orchestrate the model evaluation pipeline.
     """
     run_path = Path(run_folder)
-    model_path = run_path / "fold_4" / "results" / "best_model" / model_filename
+    model_path = run_path / model_filename
     analysis_dir = run_path / "test_analysis"
     analysis_dir.mkdir(exist_ok=True)
     
@@ -40,7 +40,7 @@ def main(run_folder: str, model_filename: str):
     logger.info("1. Loading configurations and data...")
     household_config = load_household_config(run_path / "household_config.json")
     model_params = load_model_params(run_path / "model_params.json")
-    test_features_file = run_path / "processed_features_train.parquet"
+    test_features_file = run_path / "processed_features_test.parquet"
     test_data_source = DataSource(test_features_file)
 
     # 2. Create Evaluation Environment
@@ -63,12 +63,16 @@ def main(run_folder: str, model_filename: str):
     logger.info("3. Loading trained RL agent...")
     rl_agent = create_model(env, model_params, checkpoint_path=model_path)
     
-    # 4. Initialize Rule-Based Agent
-    logger.info("4. Initializing agents...")
-    rl_agent = create_model(env, model_params, checkpoint_path=model_path)
-    
+    # 4. Initialize Rule-Based Agent with Fair Information Constraints
+    logger.info("4. Initializing rule-based agent with fair information constraints...")
     unwrapped_env = env.envs[0].env
-    rule_based_agent = RuleBasedAgent(battery=unwrapped_env.battery)
+    
+    # Rule-Based Agent will use non-standardized lagged data directly from DataSource
+    # This ensures it gets actual kWh values, not standardized features
+    rule_based_agent = RuleBasedAgent(
+        battery=unwrapped_env.battery,
+        data_source=test_data_source
+    )
 
     # 5. Run Evaluations
     logger.info("5. Running evaluation episodes...")

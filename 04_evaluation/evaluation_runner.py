@@ -57,6 +57,10 @@ def run_evaluation_episode(
     """Runs a full-episode evaluation, preserving the original script's logic."""
     logger.info(f"--- Starting evaluation for: {agent_type} ---")
     
+    # Reset the rule-based agent's step counter if applicable
+    if isinstance(agent, RuleBasedAgent):
+        agent.reset()
+    
     obs = env.reset()[0]
     lstm_states, results = None, []
     episode_starts = np.ones((1,), dtype=bool)
@@ -65,13 +69,9 @@ def run_evaluation_episode(
         action_for_env = None
         action_for_log = None
         
-        # --- This block now perfectly mirrors the original script's logic ---
         if isinstance(agent, RuleBasedAgent):
-            pv_kwh, load_kwh = data_source.get_ground_truth_pv_load(step)
-            pv_power_kw = pv_kwh * 4
-            load_power_kw = load_kwh * 4
-            
-            action_tuple, lstm_states = agent.predict(obs, pv_power_kw=pv_power_kw, load_power_kw=load_power_kw)
+            # The agent now ONLY uses the observation, just like the RL agent.
+            action_tuple, lstm_states = agent.predict(obs)
             power_kw = action_tuple[1]
             
             action_for_log = power_kw # Log the raw kW value for plotting
