@@ -123,7 +123,8 @@ class HyperbandExecutor(BaseExecutor):
         self.stderr_files = {}
 
         # Aggregator Early Stopping Initialization
-        self.es_config = self.sweep_config.get("aggregator_early_stopping")
+        es_param = self.sweep_config.get("parameters", {}).get("aggregator_early_stopping", {})
+        self.es_config = es_param.get("value") if isinstance(es_param, dict) else None
         self.es_enabled = isinstance(self.es_config, dict)
 
         if self.es_enabled:
