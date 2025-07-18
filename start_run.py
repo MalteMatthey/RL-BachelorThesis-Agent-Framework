@@ -486,7 +486,7 @@ def main():
     print("=========================================")
     
     # Start B2 sync and wait for completion
-    if args.continuous_sync:
+    if not args.continuous_sync:
         print("Starting initial B2 synchronization...")
         sync_handler = start_b2_sync_and_wait(initial_only=True)
     else:
